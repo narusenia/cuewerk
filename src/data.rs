@@ -125,7 +125,8 @@ pub struct State {
     /// Parts that sound in this state; `None` leaves the parts as they are.
     pub parts: Option<Vec<usize>>,
     pub section: Option<usize>,
-    pub at: Timing,
+    /// When the change happens; `None` means the next bar for parts and the section's exit timing for `section`.
+    pub at: Option<Timing>,
     pub fade_beats: f64,
 }
 
@@ -289,7 +290,7 @@ impl Parser<'_> {
                 _ => cue.meta.push((key.to_string(), value_text(e.value()))),
             }
         }
-        if !(cue.bpm > 0.0) {
+        if cue.bpm.is_nan() || cue.bpm <= 0.0 {
             return self.err(n, "cue needs bpm > 0");
         }
         if cue.meter == 0 {
@@ -366,8 +367,8 @@ impl Parser<'_> {
                         None => None,
                     };
                     let at = match c.get("at") {
-                        Some(v) => self.timing(c, v)?,
-                        None => Timing::Bar,
+                        Some(v) => Some(self.timing(c, v)?),
+                        None => None,
                     };
                     let fade_beats = match c.get("fade") {
                         Some(v) => self.num(c, v, "fade")?,
@@ -523,7 +524,7 @@ cue "static_skyline_128" bpm=128 meter=4 key="A" title="Static Skyline 128" {
         assert_eq!(c.sections.iter().map(|s| s.next).collect::<Vec<_>>(), [Some(1), Some(1), None]);
         assert_eq!(c.sections[2].files[0].file, Path::new("music/static_skyline_128_outro.wav"));
         assert_eq!(c.states[3].section, Some(2));
-        assert_eq!(c.states[0].at, Timing::Bar);
+        assert_eq!(c.states[0].at, None);
     }
 
     #[test]

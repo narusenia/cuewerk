@@ -1,4 +1,10 @@
 //! cuewerk: interactive music middleware for games.
 
-pub mod data;
 pub mod clip;
+pub mod clock;
+pub mod data;
+pub mod engine;
+
+pub use clock::calibration_offset;
+pub use data::{LoadError, Timing};
+pub use engine::{Controller, Engine, Event, EventKind, LoadedCue, PlayerId};
