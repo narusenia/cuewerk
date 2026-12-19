@@ -35,18 +35,18 @@ Decisions and their reasons are recorded in `docs/adr/`.
 
 | ID | Title | Priority | Status |
 |----|-------|----------|--------|
-| REQ-CORE-001 | Sample-accurate mixer and clock | Must | Draft |
-| REQ-CORE-002 | Song position and timestamped events | Must | Draft |
+| REQ-CORE-001 | Sample-accurate mixer and clock | Must | Done |
+| REQ-CORE-002 | Song position and timestamped events | Must | Done |
 | REQ-CORE-003 | Buses and effects | Must | Draft |
-| REQ-CORE-004 | Decoding and streaming | Must | Draft |
-| REQ-CORE-005 | Engine output | Must | Draft |
+| REQ-CORE-004 | Decoding and streaming | Must | Done |
+| REQ-CORE-005 | Engine output | Must | Done |
 | REQ-CORE-006 | Device output | Must | Draft |
-| REQ-CORE-007 | Calibration helper | Should | Draft |
-| REQ-MUSIC-001 | Sections | Must | Draft |
-| REQ-MUSIC-002 | Gapless intro, loop and outro | Must | Draft |
-| REQ-MUSIC-003 | Parts | Must | Draft |
-| REQ-MUSIC-004 | Parameters | Must | Draft |
-| REQ-MUSIC-005 | Stingers | Must | Draft |
+| REQ-CORE-007 | Calibration helper | Should | Done |
+| REQ-MUSIC-001 | Sections | Must | Done |
+| REQ-MUSIC-002 | Gapless intro, loop and outro | Must | Done |
+| REQ-MUSIC-003 | Parts | Must | Done |
+| REQ-MUSIC-004 | Parameters | Must | Done |
+| REQ-MUSIC-005 | Stingers | Must | Done |
 | REQ-MUSIC-006 | Direct calls from code | Must | Draft |
 | REQ-MUSIC-007 | Transition segments | Could | Draft |
 | REQ-AMB-001 | Looping beds | Must | Draft |
@@ -54,8 +54,8 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-AMB-003 | State and parameter crossfades | Must | Draft |
 | REQ-AMB-004 | Beat-aligned one-shots | Should | Draft |
 | REQ-AMB-005 | Panning and distance attenuation | Should | Draft |
-| REQ-DATA-001 | KDL format | Must | Draft |
-| REQ-DATA-002 | Direct loading without a build | Must | Draft |
+| REQ-DATA-001 | KDL format | Must | Done |
+| REQ-DATA-002 | Direct loading without a build | Must | Done |
 | REQ-DATA-003 | Hot reload | Must | Draft |
 | REQ-DATA-004 | Name checks | Must | Draft |
 | REQ-DATA-005 | Shipping build | Should | Draft |
@@ -65,7 +65,7 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-BIND-003 | Unity C# | Must | Draft |
 | REQ-BIND-004 | Unity on mobile | Must | Draft |
 | REQ-BIND-005 | Same output in Godot and Unity | Should | Draft |
-| REQ-TOOL-001 | Offline render command | Must | Draft |
+| REQ-TOOL-001 | Offline render command | Must | Done |
 | REQ-TOOL-002 | Device play command | Must | Draft |
 | REQ-TOOL-003 | Check command | Must | Draft |
 | REQ-TOOL-004 | Editor GUI | Should | Draft |

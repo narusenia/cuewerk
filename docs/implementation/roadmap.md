@@ -13,5 +13,6 @@
 
 ## Notes
 
+- v0.1 is done (2026-12-20). REQ-MUSIC-006 is implemented; its criterion is checked with rhythema in v0.3 (REQ-BIND-002).
 - Gaps accepted for each stage are listed in [limitations.md](limitations.md).
 - v0.3 and the field ambience in v0.4 include work in the rhythema repository.

@@ -6,7 +6,7 @@
 |------|-------|
 | ID | REQ-MUSIC-001 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -16,7 +16,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: for each of the five timings, the switch lands on the expected sample.
+- [x] `cargo test`: for each of the five timings, the switch lands on the expected sample.
 
 ### Dependencies
 
@@ -28,7 +28,7 @@
 |------|-------|
 | ID | REQ-MUSIC-002 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -36,7 +36,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: an offline render shows no gap and no overlap at the joins.
+- [x] `cargo test`: an offline render shows no gap and no overlap at the joins.
 
 ### Dependencies
 
@@ -48,7 +48,7 @@
 |------|-------|
 | ID | REQ-MUSIC-003 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -57,7 +57,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: a part's volume starts to change at the head of the specified bar.
+- [x] `cargo test`: a part's volume starts to change at the head of the specified bar.
 
 ### Dependencies
 
@@ -69,7 +69,7 @@
 |------|-------|
 | ID | REQ-MUSIC-004 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -77,7 +77,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: after `set_param`, the mapped value follows the curve.
+- [x] `cargo test`: after `set_param`, the mapped value follows the curve.
 
 ### Dependencies
 
@@ -89,7 +89,7 @@
 |------|-------|
 | ID | REQ-MUSIC-005 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -97,7 +97,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: a stinger starts exactly on the sample of the target beat.
+- [x] `cargo test`: a stinger starts exactly on the sample of the target beat.
 
 ### Dependencies
 

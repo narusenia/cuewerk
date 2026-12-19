@@ -6,7 +6,7 @@
 |------|-------|
 | ID | REQ-TOOL-001 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -15,7 +15,7 @@
 
 ### Acceptance criteria
 
-- [ ] The same inputs always produce the same WAV.
+- [x] The same inputs always produce the same WAV.
 
 ### Dependencies
 

@@ -37,3 +37,13 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 ## Positional sound (REQ-AMB-005)
 
 - Pan and distance only: no elevation, occlusion or Doppler; added when needed.
+
+## v0.1 shortcuts (marked `shortcut:` in the code)
+
+- At most 32 players play at once without allocating on the audio thread (REQ-CORE-001); raise the capacity when a game needs more.
+- Events are dropped when the game has not polled 4096 of them (REQ-CORE-002); the bindings poll every frame from v0.2.
+- Files at another sample rate are resampled at load and kept in memory instead of streamed (REQ-CORE-004); stream them if memory becomes a problem.
+- Streamed files need a frame count in their header; WAV and FLAC have one (REQ-CORE-004); revisit with the shipping format (REQ-DATA-005).
+- A parameter's low-pass cutoff jumps once per command instead of gliding (REQ-MUSIC-004); smooth it if sweeps zipper, at the latest with the effects of REQ-CORE-003 in v0.2.
+- In the offline operations file, `bar:` and `beat:` times assume no seek before them (REQ-TOOL-001).
+- The check against rhythema's real song needs `RHYTHEMA_DIR` and is skipped by default (`cargo test --release -- --ignored`).

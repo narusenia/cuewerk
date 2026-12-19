@@ -6,7 +6,7 @@
 |------|-------|
 | ID | REQ-CORE-001 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -15,8 +15,8 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: a transition scheduled for the head of bar N starts exactly at sample N × (samples per bar).
-- [ ] `cargo test`: rendering runs under an allocation guard (e.g. assert_no_alloc) without tripping it.
+- [x] `cargo test`: a transition scheduled for the head of bar N starts exactly at sample N × (samples per bar).
+- [x] `cargo test`: rendering runs under an allocation guard (e.g. assert_no_alloc) without tripping it.
 
 ### Dependencies
 
@@ -28,7 +28,7 @@
 |------|-------|
 | ID | REQ-CORE-002 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -39,8 +39,8 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: with jittered callback intervals, the interpolated position never goes backwards.
-- [ ] `cargo test`: the time attached to each beat and bar event is exact to the sample.
+- [x] `cargo test`: with jittered callback intervals, the interpolated position never goes backwards.
+- [x] `cargo test`: the time attached to each beat and bar event is exact to the sample.
 
 ### Dependencies
 
@@ -74,7 +74,7 @@
 |------|-------|
 | ID | REQ-CORE-004 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -85,8 +85,8 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: a streamed render matches a fully preloaded render sample for sample.
-- [ ] `cargo test`: a file at another sample rate plays at the right pitch and length.
+- [x] `cargo test`: a streamed render matches a fully preloaded render sample for sample.
+- [x] `cargo test`: a file at another sample rate plays at the right pitch and length.
 
 ### Dependencies
 
@@ -98,7 +98,7 @@
 |------|-------|
 | ID | REQ-CORE-005 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -106,7 +106,7 @@
 
 ### Acceptance criteria
 
-- [ ] The offline render command (REQ-TOOL-001) produces its output through this interface.
+- [x] The offline render command (REQ-TOOL-001) produces its output through this interface.
 
 ### Dependencies
 
@@ -140,7 +140,7 @@
 |------|-------|
 | ID | REQ-CORE-007 |
 | Priority | Should |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -148,7 +148,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: gives the same result as rhythema's `calibration_offset` for the same taps.
+- [x] `cargo test`: gives the same result as rhythema's `calibration_offset` for the same taps.
 
 ### Dependencies
 

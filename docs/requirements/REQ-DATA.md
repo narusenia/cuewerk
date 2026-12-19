@@ -6,7 +6,7 @@
 |------|-------|
 | ID | REQ-DATA-001 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -16,8 +16,8 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: rhythema's `static_skyline_128.song`, rewritten in KDL, loads.
-- [ ] `cargo test`: a broken file yields an error with file, line and reason.
+- [x] `cargo test`: rhythema's `static_skyline_128.song`, rewritten in KDL, loads.
+- [x] `cargo test`: a broken file yields an error with file, line and reason.
 
 ### Dependencies
 
@@ -29,7 +29,7 @@
 |------|-------|
 | ID | REQ-DATA-002 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -37,7 +37,7 @@
 
 ### Acceptance criteria
 
-- [ ] A cue plays from a folder of KDL and WAV files with no prior build step.
+- [x] A cue plays from a folder of KDL and WAV files with no prior build step.
 
 ### Dependencies
 
