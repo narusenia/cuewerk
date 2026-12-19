@@ -58,7 +58,8 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Device output and the clock (REQ-CORE-006, REQ-CORE-002)
 
-- On Windows, shared mode runs in 10 ms periods on every output of the test PC (Realtek, NVIDIA HDMI, a Yamaha USB interface), even through IAudioClient3: about 31 ms of output latency. Exclusive mode can go to 3 ms periods (REQ-CORE-008); ASIO is not supported.
+- On Windows, shared mode runs in 10 ms periods on every output of the test PC (Realtek, NVIDIA HDMI, a Yamaha USB interface), even through IAudioClient3: about 31 ms of output latency. Exclusive mode (REQ-CORE-008, ADR-0015) runs in 3 ms periods there, 6 ms of reported latency; ASIO is not supported.
+- Falling back from a refused exclusive mode to shared mode is not tried on Windows yet (it happens when another application holds the device).
 - The output latency is what the backend reports (cpal's playback timestamp), not a loopback measurement. On a Pixel 6 a PlaySound call reached the phone's own microphone in about 46 ms through device output (ADR-0013); the true latency through Unity's mixer on Android is not isolated.
 - The heard-time clock follows the render lead (ADR-0014): within 0.5 ms on macOS and on a Pixel 6 in every path, but Godot's headless dummy driver still gives rms 20 ms (it plays no sound).
 - Device output on Android defaults to 192 frames, measured only on a Pixel 6.

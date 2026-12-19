@@ -35,10 +35,11 @@ cargo run --release -- render battle.kdl --ops ops.txt -o out.wav
 cargo run --release -- play battle.kdl --buffer 128 --tap hit
 # How closely the heard-time clock follows real time, and the reported output latency.
 cargo run --release -- latency --buffer 128
+# On Windows, --exclusive takes the device alone (WASAPI exclusive mode): about 6 ms instead of about 31 ms.
 cargo test
 ```
 
-Godot (`device`, `device_buffer`) and Unity (`output`, `bufferFrames`) can play straight to the device instead of through the engine's mixer. Unity does so by default on Android (ADR-0013).
+Godot (`device`, `device_buffer`, `device_exclusive`) and Unity (`output`, `bufferFrames`, `exclusiveMode`) can play straight to the device instead of through the engine's mixer. Unity does so by default on Windows and Android (ADR-0013, ADR-0015).
 
 ### Godot
 

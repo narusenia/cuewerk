@@ -169,8 +169,8 @@
 
 ### Acceptance criteria
 
-- [ ] On Windows, `cuewerk latency --exclusive` reports a lower output latency than shared mode, and the clock stays within 1 ms.
-- [ ] When exclusive mode cannot be opened, device output falls back to shared mode.
+- [x] On Windows, `cuewerk latency --exclusive` reports a lower output latency than shared mode, and the clock stays within 1 ms (6.0 ms against 32 ms, ADR-0015).
+- [ ] When exclusive mode cannot be opened, device output falls back to shared mode. (Checked off Windows only; a refusal on Windows is not tried yet.)
 
 ### Dependencies
 

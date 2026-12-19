@@ -20,7 +20,7 @@ description = "Build the native library for the Unity package (macOS) into unity
 run = ["cargo build --release -p cuewerk-ffi", "mkdir -p unity/Plugins/macOS", "cp target/release/libcuewerk_ffi.dylib unity/Plugins/macOS/"]
 
 [tasks.unity-plugin-android]
-description = "Build the arm64 Android library for the Unity package into unity/Plugins/Android/arm64-v8a (set ANDROID_NDK_HOME, e.g. Unity's PlaybackEngines/AndroidPlayer/NDK)"
+description = "Build the arm64 Android library for the Unity package into unity/Plugins/Android/arm64-v8a (set ANDROID_NDK_HOME, e.g. <Unity editor>/PlaybackEngines/AndroidPlayer/NDK)"
 run = '''
 set -e
 : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an Android NDK}"
