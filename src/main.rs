@@ -112,7 +112,7 @@ fn play(args: Vec<String>) -> Result<(), String> {
     });
     eprintln!("{} at {rate} Hz, {} channels. Type an op (e.g. `state calm`) and Enter; `q` quits.", cue.def.name, channels);
     let meter = cue.def.meter as i64;
-    let (mut pending, mut section, mut beat, mut shown) = (std::collections::VecDeque::new(), String::from("-"), -1i64, (0f64, -2i64));
+    let (mut pending, mut section, mut beat, mut shown) = (std::collections::VecDeque::new(), String::from("-"), -1i64, (0i64, -2i64));
     loop {
         if output.failed() {
             return Err("the output device failed".into());
@@ -133,8 +133,10 @@ fn play(args: Vec<String>) -> Result<(), String> {
                 _ => {}
             }
         }
-        if (output.latency(), beat) != shown {
-            shown = (output.latency(), beat);
+        // Redraw on a new beat, or when the latency moves by 0.1 ms.
+        let now_shown = ((output.latency() * 10_000.0).round() as i64, beat);
+        if now_shown != shown {
+            shown = now_shown;
             let (bar, b) = if beat < 0 { (0, 0) } else { (beat.div_euclid(meter) + 1, beat.rem_euclid(meter) + 1) };
             eprint!("\rbar {bar:>4}  beat {b}/{meter}  {section:<12}  latency {:.1} ms, {} frames   ", output.latency() * 1000.0, output.callback_frames());
             let _ = std::io::stderr().flush();
