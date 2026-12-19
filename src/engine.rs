@@ -183,9 +183,22 @@ struct Mixer {
     order: Vec<usize>,
     master: usize,
     key: Vec<f32>,
-    /// Playing sounds: sound, frame in it, left/right gain.
-    voices: Vec<(usize, u64, [f32; 2])>,
+    voices: Vec<Voice>,
     param_values: Vec<f32>,
+    /// Listener position and right-hand direction, for positioned sounds.
+    listener: ([f32; 3], [f32; 3]),
+}
+
+/// A playing sound effect.
+struct Voice {
+    /// From `play_sound_at`, for moving it; 0 for plain sounds.
+    id: u32,
+    sound: usize,
+    /// Frame in the sound.
+    frame: u64,
+    lr: [f32; 2],
+    /// World position for positioned sounds: the pan and fade follow it and the listener (REQ-AMB-005).
+    at: Option<[f32; 3]>,
 }
 
 struct BusState {
@@ -244,6 +257,7 @@ impl Mixer {
             master: def.master(),
             key: vec![0.0; MAX_BLOCK * 2],
             voices: Vec::with_capacity(VOICE_CAP),
+            listener: ([0.0; 3], [1.0, 0.0, 0.0]),
             param_values: def.params.iter().map(|p| p.default).collect(),
         };
         m.update_params();
@@ -274,10 +288,19 @@ impl Mixer {
         if b < self.bufs.len() { b } else { self.master }
     }
 
+    /// Recomputes a positioned voice's pan and fade.
+    fn place(&mut self, i: usize) {
+        let v = &mut self.voices[i];
+        if let Some(at) = v.at {
+            let def = &self.project.def.sounds[v.sound];
+            v.lr = crate::fx::positional(at, self.listener.0, self.listener.1, def.near, def.far);
+        }
+    }
+
     fn mix_voices(&mut self, n: usize) {
         let mut i = 0;
         while i < self.voices.len() {
-            let (s, pos, lr) = self.voices[i];
+            let Voice { sound: s, frame: pos, lr, .. } = self.voices[i];
             let (clip, gain) = &self.project.sounds[s];
             let b = self.project.def.sounds[s].bus;
             let key = &mut self.key[..n * 2];
@@ -289,7 +312,7 @@ impl Mixer {
             if pos + n as u64 >= clip.frames() {
                 self.voices.swap_remove(i);
             } else {
-                self.voices[i].1 += n as u64;
+                self.voices[i].frame += n as u64;
                 i += 1;
             }
         }
@@ -378,7 +401,9 @@ enum Command {
     Stinger(PlayerId, usize, Timing),
     Seek(PlayerId, u64),
     Mixer(Box<Mixer>),
-    Sound(usize, [f32; 2]),
+    Sound { sound: usize, id: u32, at: Option<[f32; 3]> },
+    MoveSound(u32, [f32; 3]),
+    Listener([f32; 3], [f32; 3]),
     ProjectParam(usize, f32),
     BusVolume(usize, f32),
     Reload(Box<Reload>),
@@ -465,7 +490,7 @@ pub fn new(rate: u32) -> (Engine, Controller) {
         clock: Clock::new(rate, stamp),
         project: empty,
         taps: vec![],
-        listener: ([0.0; 3], [1.0, 0.0, 0.0]),
+        next_sound: 1,
     };
     (engine, ctl)
 }
@@ -554,13 +579,30 @@ impl Engine {
                 if Arc::ptr_eq(&m.project, &self.mixer.project) {
                     std::mem::swap(&mut m.voices, &mut self.mixer.voices);
                 }
+                m.listener = self.mixer.listener;
                 let old = std::mem::replace(&mut self.mixer, m);
                 let _ = self.trash.push(Trash::Mixer(old));
                 return;
             }
-            Command::Sound(s, lr) => {
-                if s < self.mixer.project.sounds.len() && self.mixer.voices.len() < VOICE_CAP {
-                    self.mixer.voices.push((s, 0, lr));
+            Command::Sound { sound, id, at } => {
+                let m = &mut self.mixer;
+                if sound < m.project.sounds.len() && m.voices.len() < VOICE_CAP {
+                    m.voices.push(Voice { id, sound, frame: 0, lr: [1.0, 1.0], at });
+                    m.place(m.voices.len() - 1);
+                }
+                return;
+            }
+            Command::MoveSound(id, at) => {
+                if let Some(i) = self.mixer.voices.iter().position(|v| v.id == id) {
+                    self.mixer.voices[i].at = Some(at);
+                    self.mixer.place(i);
+                }
+                return;
+            }
+            Command::Listener(pos, right) => {
+                self.mixer.listener = (pos, right);
+                for i in 0..self.mixer.voices.len() {
+                    self.mixer.place(i);
                 }
                 return;
             }
@@ -589,7 +631,7 @@ impl Engine {
             _ => {}
         }
         let id = match &cmd {
-            Command::Play(_) | Command::Mixer(_) | Command::Sound(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => 0,
+            Command::Play(_) | Command::Mixer(_) | Command::Sound { .. } | Command::MoveSound(..) | Command::Listener(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => 0,
             Command::Stop(id) | Command::State(id, _) | Command::Param(id, ..) | Command::AtBar(id, ..) => *id,
             Command::Stinger(id, ..) | Command::Seek(id, _) => *id,
             Command::Go { id, .. } | Command::Part { id, .. } | Command::Duck { id, .. } => *id,
@@ -603,7 +645,7 @@ impl Engine {
         let Some(p) = self.players.iter_mut().find(|p| p.id == id) else { return };
         let ev = &mut self.events;
         match cmd {
-            Command::Play(_) | Command::Mixer(_) | Command::Sound(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => {
+            Command::Play(_) | Command::Mixer(_) | Command::Sound { .. } | Command::MoveSound(..) | Command::Listener(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => {
                 unreachable!()
             }
             Command::Stop(_) => {
@@ -643,7 +685,8 @@ pub struct Controller {
     next_id: PlayerId,
     cues: HashMap<PlayerId, Arc<LoadedCue>>,
     /// Listener position and right-hand direction for `play_sound_at`.
-    listener: ([f32; 3], [f32; 3]),
+    /// Id for the next `play_sound_at`.
+    next_sound: u32,
     pub clock: Clock,
 }
 
@@ -778,21 +821,28 @@ impl Controller {
     /// Plays a sound effect from the project on its bus, now.
     pub fn play_sound(&mut self, sound: &str) -> Result<(), Error> {
         let s = self.project_lookup("sound", sound, Project::sound)?;
-        self.send(Command::Sound(s, [1.0, 1.0]))
+        self.send(Command::Sound { sound: s, id: 0, at: None })
     }
 
-    /// Plays a sound effect at `position`, panned and faded for the listener (REQ-AMB-005).
-    // shortcut: the position is fixed when the sound starts; moving sources need a voice handle.
-    pub fn play_sound_at(&mut self, sound: &str, position: [f32; 3]) -> Result<(), Error> {
+    /// Plays a sound effect at `position`, panned and faded for the listener (REQ-AMB-005). Returns an id for
+    /// `move_sound`.
+    pub fn play_sound_at(&mut self, sound: &str, position: [f32; 3]) -> Result<u32, Error> {
         let s = self.project_lookup("sound", sound, Project::sound)?;
-        let def = &self.project.def.sounds[s];
-        let lr = crate::fx::positional(position, self.listener.0, self.listener.1, def.near, def.far);
-        self.send(Command::Sound(s, lr))
+        let id = self.next_sound;
+        self.next_sound = self.next_sound.wrapping_add(1).max(1);
+        self.send(Command::Sound { sound: s, id, at: Some(position) })?;
+        Ok(id)
     }
 
-    /// Sets where the listener is and which way is its right, for `play_sound_at`.
-    pub fn set_listener(&mut self, position: [f32; 3], right: [f32; 3]) {
-        self.listener = (position, right);
+    /// Moves a sound from `play_sound_at`; its pan and fade follow from the next block. Nothing happens once
+    /// it has ended.
+    pub fn move_sound(&mut self, id: u32, position: [f32; 3]) -> Result<(), Error> {
+        self.send(Command::MoveSound(id, position))
+    }
+
+    /// Sets where the listener is and which way is its right; playing positioned sounds follow.
+    pub fn set_listener(&mut self, position: [f32; 3], right: [f32; 3]) -> Result<(), Error> {
+        self.send(Command::Listener(position, right))
     }
 
     pub fn set_project_param(&mut self, param: &str, value: f32) -> Result<(), Error> {

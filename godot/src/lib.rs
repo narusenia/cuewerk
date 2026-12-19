@@ -329,14 +329,21 @@ impl Cuewerk {
     }
     /// Plays a sound at `position`, panned and faded for the listener (see `set_listener`).
     #[func]
-    fn play_sound_at(&mut self, sound: GString, position: Vector3) -> bool {
-        self.call(|c| c.play_sound_at(&sound.to_string(), position.to_array()))
+    fn play_sound_at(&mut self, sound: GString, position: Vector3) -> i64 {
+        let mut id = -1;
+        self.call(|c| c.play_sound_at(&sound.to_string(), position.to_array()).map(|i| id = i as i64));
+        id
+    }
+    /// Moves a sound from `play_sound_at` (by the id it returned); nothing happens once it has ended.
+    #[func]
+    fn move_sound(&mut self, id: i64, position: Vector3) -> bool {
+        self.call(|c| c.move_sound(id as u32, position.to_array()))
     }
     /// Where the listener is and which way is its right (e.g. the camera's `global_basis.x`).
     #[func]
     fn set_listener(&mut self, position: Vector3, right: Vector3) {
         if let Some(c) = &mut self.ctl {
-            c.set_listener(position.to_array(), right.to_array());
+            let _ = c.set_listener(position.to_array(), right.to_array());
         }
     }
     #[func]

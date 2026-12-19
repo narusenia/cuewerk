@@ -302,9 +302,16 @@ fn positioned_sound_pans_and_fades() {
     let pr = engine::load_project(&lib, &d.join("p.kdl")).unwrap();
     let (mut eng, mut ctl) = engine::new(RATE);
     ctl.set_project(&pr).unwrap();
-    ctl.set_listener([10.0, 0.0, 0.0], [0.0, 0.0, -1.0]); // facing +x, so the right is -z
-    ctl.play_sound_at("step", [10.0, 0.0, 6.0]).unwrap(); // 6 to the left: halfway from near to far
+    ctl.set_listener([10.0, 0.0, 0.0], [0.0, 0.0, -1.0]).unwrap(); // facing +x, so the right is -z
+    let id = ctl.play_sound_at("step", [10.0, 0.0, 6.0]).unwrap(); // 6 to the left: halfway from near to far
     let mut out = vec![0.0; 200];
     eng.render(&mut out);
     assert!((out[100] - 0.25).abs() < 1e-5 && out[101].abs() < 1e-6, "left {} right {}", out[100], out[101]);
+    // It moves to the right while playing, then the listener walks up to it.
+    ctl.move_sound(id, [10.0, 0.0, -6.0]).unwrap();
+    eng.render(&mut out);
+    assert!(out[100].abs() < 1e-6 && (out[101] - 0.25).abs() < 1e-5, "left {} right {}", out[100], out[101]);
+    ctl.set_listener([10.0, 0.0, -5.0], [0.0, 0.0, -1.0]).unwrap();
+    eng.render(&mut out);
+    assert!(out[100].abs() < 1e-6 && (out[101] - 0.5).abs() < 1e-5, "within near: {} {}", out[100], out[101]);
 }

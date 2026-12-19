@@ -227,13 +227,23 @@ namespace Cuewerk
         internal static extern int cw_play_sound(CwSystem* sys, byte* name, int len);
 
         /// <summary>
-        ///  Plays a project sound at (x, y, z), panned and faded for the listener (`cw_set_listener`).
+        ///  Plays a project sound at (x, y, z), panned and faded for the listener (`cw_set_listener`). Returns an id for
+        ///  `cw_move_sound`, or -1.
         ///
         ///  # Safety
         ///  `sys` from `cw_new`; `name` points to `len` bytes.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "cw_play_sound_at", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int cw_play_sound_at(CwSystem* sys, byte* name, int len, float x, float y, float z);
+
+        /// <summary>
+        ///  Moves a sound from `cw_play_sound_at` (by the id it returned); nothing happens once it has ended.
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_move_sound", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_move_sound(CwSystem* sys, int id, float x, float y, float z);
 
         /// <summary>
         ///  Sets the listener's position and right-hand direction.
