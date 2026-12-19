@@ -59,7 +59,7 @@
 
 - In Unity 6000.7.1f1, C# has the same operations and events as REQ-BIND-001, through a C ABI and P/Invoke (csbindgen).
 - Installed as a UPM package.
-- Whether engine output goes through `OnAudioFilterRead` or a native audio plugin is TBD.
+- Engine output goes through `OnAudioFilterRead` (ADR-0012).
 
 ### Acceptance criteria
 

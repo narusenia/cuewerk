@@ -22,9 +22,6 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 - The release packing and compression format is not decided; decided before a demo ships.
 
-## Unity engine output (REQ-BIND-003)
-
-- `OnAudioFilterRead` or a native audio plugin: not decided; decided in v0.3.
 
 ## Editor UI library (REQ-TOOL-004)
 
