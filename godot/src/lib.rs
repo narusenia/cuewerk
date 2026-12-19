@@ -90,6 +90,10 @@ pub struct Cuewerk {
     /// while other applications' sound is held off. Falls back to shared mode if refused.
     #[export]
     device_exclusive: bool,
+    /// Reload the project when its KDL or a sound file is saved (REQ-DATA-003). On by default in debug builds.
+    #[export]
+    hot_reload: bool,
+    hot: Option<cuewerk::reload::HotReload>,
     device_output: Option<cuewerk::device::Output>,
     ctl: Option<Controller>,
     lib: Option<Arc<Library>>,
@@ -108,6 +112,8 @@ impl INode for Cuewerk {
             device: false,
             device_buffer: 0,
             device_exclusive: false,
+            hot_reload: godot::classes::Os::singleton().is_debug_build(),
+            hot: None,
             device_output: None,
             ctl: None,
             lib: None,
@@ -155,6 +161,28 @@ impl INode for Cuewerk {
 
     fn process(&mut self, _delta: f64) {
         let Some(ctl) = &mut self.ctl else { return };
+        if self.hot_reload
+            && let (Some(hot), Some(lib)) = (&mut self.hot, &self.lib)
+            && let Some(r) = hot.check(lib, ctl)
+        {
+            let error = match r {
+                Ok(p) => {
+                    for c in self.cues.values_mut() {
+                        if let Some(n) = p.cue(&c.def.name) {
+                            *c = Arc::clone(n);
+                        }
+                    }
+                    self.project = Some(p);
+                    GString::new()
+                }
+                Err(e) => {
+                    godot_warn!("cuewerk: reload failed, the old content plays on: {e}");
+                    GString::from(&e)
+                }
+            };
+            self.base_mut().emit_signal("reloaded", &[error.to_variant()]);
+        }
+        let Some(ctl) = &mut self.ctl else { return };
         ctl.clock.output_latency = match &self.device_output {
             Some(out) => out.latency(),
             None => AudioServer::singleton().get_output_latency(),
@@ -188,6 +216,9 @@ impl Cuewerk {
     fn due(player: i64, token: i64, time: f64);
     #[signal]
     fn ended(player: i64);
+    /// The project was reloaded after a save (`hot_reload`); `error` is "" or why the old content plays on.
+    #[signal]
+    fn reloaded(error: GString);
 
     /// Loads a project file (KDL) and switches the buses and sounds to it. Returns "" or the error.
     #[func]
@@ -199,6 +230,7 @@ impl Cuewerk {
                 if let Err(e) = ctl.set_project(&p) {
                     return GString::from(&e.to_string());
                 }
+                self.hot = Some(cuewerk::reload::HotReload::new(std::path::Path::new(&path), &p.def));
                 self.project = Some(p);
                 "".into()
             }
@@ -351,13 +383,14 @@ impl Cuewerk {
         let p = e.player as i64;
         let t = e.frame as f64 / rate;
         let cue = self.cues.get(&e.player).cloned();
-        let section_name = |s: usize| cue.as_ref().map_or(GString::new(), |c| c.def.sections[s].name.as_str().into());
+        // Events from before a reload may index sections the new cue lacks.
+        let section_name = |s: usize| cue.as_ref().and_then(|c| c.def.sections.get(s)).map_or(GString::new(), |x| x.name.as_str().into());
         let (name, args): (&str, Vec<Variant>) = match e.kind {
             EventKind::Beat(b) => ("beat", vec![p.to_variant(), b.to_variant(), t.to_variant()]),
             EventKind::Bar(b) => ("bar", vec![p.to_variant(), b.to_variant(), t.to_variant()]),
             EventKind::Section(s) => ("section", vec![p.to_variant(), section_name(s).to_variant(), t.to_variant()]),
             EventKind::Marker { section, marker } => {
-                let m = cue.as_ref().map_or(GString::new(), |c| c.def.sections[section].markers[marker].name.as_str().into());
+                let m = cue.as_ref().and_then(|c| c.def.sections.get(section)?.markers.get(marker)).map_or(GString::new(), |x| x.name.as_str().into());
                 ("marker", vec![p.to_variant(), m.to_variant(), t.to_variant()])
             }
             EventKind::Scheduled { section, bar } => ("scheduled", vec![p.to_variant(), section_name(section).to_variant(), bar.to_variant()]),

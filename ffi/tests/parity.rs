@@ -72,6 +72,16 @@ cue "c" bpm=120 bus="Music" {
         assert!(six.chunks(6).all(|f| f[2..].iter().all(|&v| v == 0.0)));
         let mut events = [CwEvent { player: 0, kind: 0, value: 0, index: 0, frame: 0, song: 0 }; 256];
         assert!(cw_poll(sys, events.as_mut_ptr(), 256) > 0);
+
+        // Hot reload: nothing saved, then a broken save keeps the old content, then a good one reloads.
+        assert_eq!(cw_reload(sys), 0);
+        let good = std::fs::read_to_string(&kdl).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::write(&kdl, "cuewerk 1\ncue \"c\" bpm=120 {\n    section \"a\" { part \"x\" \"gone.wav\" }\n}\n").unwrap();
+        assert_eq!(cw_reload(sys), -1);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::write(&kdl, good + "\n").unwrap();
+        assert_eq!(cw_reload(sys), 1);
         cw_free_engine(eng);
         cw_free(sys);
     }

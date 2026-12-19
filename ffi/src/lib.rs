@@ -23,6 +23,7 @@ pub struct CwSystem {
     output: Option<cuewerk::device::Output>,
     project: Option<Arc<LoadedProject>>,
     cues: Vec<(u32, Arc<LoadedCue>)>,
+    hot: Option<cuewerk::reload::HotReload>,
     error: String,
 }
 
@@ -121,6 +122,7 @@ pub extern "C" fn cw_new(rate: u32) -> *mut CwSystem {
         output: None,
         project: None,
         cues: vec![],
+        hot: None,
         error: String::new(),
     }))
 }
@@ -236,11 +238,41 @@ pub unsafe extern "C" fn cw_load_project(sys: *mut CwSystem, path: *const u8, le
     match engine::load_project(&s.lib, Path::new(path)) {
         Ok(p) => {
             let r = s.ctl.set_project(&p);
+            s.hot = Some(cuewerk::reload::HotReload::new(Path::new(path), &p.def));
             s.project = Some(p);
             status(s, r)
         }
         Err(e) => {
             s.error = e.to_string();
+            -1
+        }
+    }
+}
+
+/// Hot reload (REQ-DATA-003): if the loaded project's KDL or one of its sound files was saved, loads it again
+/// and switches playing cues to the new content in place. Returns 1 when reloaded, 0 when nothing changed, -1
+/// when the new files are broken (the old content plays on; see `cw_last_error`). Call it every frame in
+/// development; it looks at the files at most every 0.25 s.
+///
+/// # Safety
+/// `sys` from `cw_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_reload(sys: *mut CwSystem) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let Some(hot) = &mut s.hot else { return 0 };
+    match hot.check(&s.lib, &mut s.ctl) {
+        None => 0,
+        Some(Ok(p)) => {
+            for (_, c) in &mut s.cues {
+                if let Some(n) = p.cue(&c.def.name) {
+                    *c = Arc::clone(n);
+                }
+            }
+            s.project = Some(p);
+            1
+        }
+        Some(Err(e)) => {
+            s.error = e;
             -1
         }
     }

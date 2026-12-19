@@ -99,6 +99,18 @@ namespace Cuewerk
         internal static extern int cw_load_project(CwSystem* sys, byte* path, int len);
 
         /// <summary>
+        ///  Hot reload (REQ-DATA-003): if the loaded project's KDL or one of its sound files was saved, loads it again
+        ///  and switches playing cues to the new content in place. Returns 1 when reloaded, 0 when nothing changed, -1
+        ///  when the new files are broken (the old content plays on; see `cw_last_error`). Call it every frame in
+        ///  development; it looks at the files at most every 0.25 s.
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_reload", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_reload(CwSystem* sys);
+
+        /// <summary>
         ///  Starts a cue of the loaded project; returns the player id, or -1.
         ///
         ///  # Safety

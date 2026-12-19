@@ -94,7 +94,8 @@ fn play(args: Vec<String>) -> Result<(), String> {
     let lib = Arc::new(Library::new(rate));
     let _worker = lib.spawn_worker();
     let project = engine::load_project(&lib, &file).map_err(|e| e.to_string())?;
-    let cue = match &cue {
+    let mut hot = cuewerk::reload::HotReload::new(&file, &project.def);
+    let mut cue = match &cue {
         Some(name) => project.cue(name).ok_or_else(|| format!("no cue \"{name}\" in {}", file.display()))?,
         None => project.cues.first().ok_or_else(|| format!("no cue in {}", file.display()))?,
     }
@@ -129,8 +130,11 @@ fn play(args: Vec<String>) -> Result<(), String> {
             let e = pending.pop_front().unwrap();
             match e.kind {
                 EventKind::Beat(b) => beat = b,
-                EventKind::Section(i) => section = cue.def.sections[i].name.clone(),
-                EventKind::Scheduled { section: i, bar } => eprintln!("\r{} scheduled at bar {bar}{:20}", cue.def.sections[i].name, ""),
+                // Events from before a reload may name sections the new cue lacks.
+                EventKind::Section(i) => section = cue.def.sections.get(i).map_or("?", |s| &s.name).to_string(),
+                EventKind::Scheduled { section: i, bar } => {
+                    eprintln!("\r{} scheduled at bar {bar}{:20}", cue.def.sections.get(i).map_or("?", |s| &s.name), "")
+                }
                 EventKind::Ended => {
                     eprintln!("\rended{:40}", "");
                     return Ok(());
@@ -145,6 +149,16 @@ fn play(args: Vec<String>) -> Result<(), String> {
             let (bar, b) = if beat < 0 { (0, 0) } else { (beat.div_euclid(meter) + 1, beat.rem_euclid(meter) + 1) };
             eprint!("\rbar {bar:>4}  beat {b}/{meter}  {section:<12}  latency {:.1} ms, {} frames   ", output.latency() * 1000.0, output.callback_frames());
             let _ = std::io::stderr().flush();
+        }
+        match hot.check(&lib, &mut ctl) {
+            Some(Ok(p)) => {
+                if let Some(c) = p.cue(&cue.def.name) {
+                    cue = Arc::clone(c);
+                }
+                eprintln!("\rreloaded {}{:30}", file.display(), "");
+            }
+            Some(Err(e)) => eprintln!("\rreload failed, the old content plays on: {e}"),
+            None => {}
         }
         while let Ok(line) = rx.try_recv() {
             let line = line.trim();
