@@ -1,0 +1,6 @@
+; Test project for the cuewerk Godot binding (REQ-BIND-001).
+config_version=5
+
+[application]
+config/name="cuewerk demo"
+config/features=PackedStringArray("4.8")

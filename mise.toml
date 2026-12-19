@@ -1,5 +1,6 @@
 [tools]
 rust = "1.100.1"
+"github:godotengine/godot" = { version = "4.8-stable", asset_pattern = "Godot_v*-stable_macos.arm64.zip" }
 
 [tasks.test]
 description = "Run the tests"
@@ -8,3 +9,8 @@ run = "cargo test"
 [tasks.render]
 description = "Render a cue offline to a WAV: mise run render -- <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] -o out.wav (REQ-TOOL-001)"
 run = "cargo run --release --"
+
+[tasks.godot-test]
+description = "Build the Godot extension and run the headless binding check in godot/demo (REQ-BIND-001)"
+# The first import of a fresh checkout crashes on exit with gdext 0.5.6 on Godot 4.8 (any registered class); the retry passes.
+run = ["cargo build -p cuewerk-godot", "godot --headless --path godot/demo --import || godot --headless --path godot/demo --import", "godot --headless --path godot/demo -s res://test.gd"]

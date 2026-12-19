@@ -1,0 +1,12 @@
+[configuration]
+entry_symbol = "gdext_rust_init"
+compatibility_minimum = 4.2
+reloadable = false
+
+[libraries]
+macos.debug = "res://../../target/debug/libcuewerk_godot.dylib"
+macos.release = "res://../../target/release/libcuewerk_godot.dylib"
+windows.debug.x86_64 = "res://../../target/debug/cuewerk_godot.dll"
+windows.release.x86_64 = "res://../../target/release/cuewerk_godot.dll"
+linux.debug.x86_64 = "res://../../target/debug/libcuewerk_godot.so"
+linux.release.x86_64 = "res://../../target/release/libcuewerk_godot.so"
