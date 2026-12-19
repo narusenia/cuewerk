@@ -165,7 +165,16 @@ namespace Cuewerk
 
         static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s ?? "");
 
-        /// <summary>Loads a project file (KDL) by absolute path and switches the buses and sounds to it.</summary>
+        /// <summary>Sets the key for cwpacks encrypted with a key (32 bytes; null clears it). Call it before
+        /// <see cref="LoadProject"/>.</summary>
+        public void SetPackKey(byte[] key)
+        {
+            if (key != null && key.Length != 32) throw new System.ArgumentException("a pack key is 32 bytes", nameof(key));
+            fixed (byte* p = key) NativeMethods.cw_set_pack_key(sys, key == null ? null : p);
+        }
+
+        /// <summary>Loads a project file (KDL, or a .cwpack from <c>cuewerk pack</c>) by absolute path and switches
+        /// the buses and sounds to it.</summary>
         public bool LoadProject(string path)
         {
             var b = Utf8(path);

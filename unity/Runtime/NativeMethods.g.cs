@@ -90,7 +90,17 @@ namespace Cuewerk
         internal static extern int cw_last_error(CwSystem* sys, byte* buf, int cap);
 
         /// <summary>
-        ///  Loads a project file and switches the buses and sounds to it.
+        ///  Sets the key for cwpacks encrypted with a key (ADR-0016): 32 bytes at `key`, or null to clear it. Call it
+        ///  before `cw_load_project`.
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`; `key` null or pointing to 32 bytes.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_set_pack_key", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void cw_set_pack_key(CwSystem* sys, byte* key);
+
+        /// <summary>
+        ///  Loads a project file (KDL, or a `.cwpack`) and switches the buses and sounds to it.
         ///
         ///  # Safety
         ///  `sys` from `cw_new`; `path` points to `len` bytes.

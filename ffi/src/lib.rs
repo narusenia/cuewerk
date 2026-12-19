@@ -227,7 +227,20 @@ fn copy_out(text: &str, buf: *mut u8, cap: i32) -> i32 {
     text.len() as i32
 }
 
-/// Loads a project file and switches the buses and sounds to it.
+/// Sets the key for cwpacks encrypted with a key (ADR-0016): 32 bytes at `key`, or null to clear it. Call it
+/// before `cw_load_project`.
+///
+/// # Safety
+/// `sys` from `cw_new`; `key` null or pointing to 32 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_set_pack_key(sys: *mut CwSystem, key: *const u8) {
+    let s = unsafe { self::sys(sys) };
+    // SAFETY: the caller passes 32 readable bytes when not null.
+    let key = (!key.is_null()).then(|| unsafe { *key.cast::<[u8; 32]>() });
+    s.lib.set_pack_key(key);
+}
+
+/// Loads a project file (KDL, or a `.cwpack`) and switches the buses and sounds to it.
 ///
 /// # Safety
 /// `sys` from `cw_new`; `path` points to `len` bytes.

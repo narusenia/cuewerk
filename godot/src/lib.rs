@@ -220,7 +220,23 @@ impl Cuewerk {
     #[signal]
     fn reloaded(error: GString);
 
-    /// Loads a project file (KDL) and switches the buses and sounds to it. Returns "" or the error.
+    /// Sets the key for cwpacks encrypted with a key (32 bytes; empty clears it). Call it before `load_project`.
+    #[func]
+    fn set_pack_key(&mut self, key: PackedByteArray) -> bool {
+        let Some(lib) = &self.lib else { return false };
+        match <[u8; 32]>::try_from(key.as_slice()) {
+            Ok(k) => lib.set_pack_key(Some(k)),
+            Err(_) if key.is_empty() => lib.set_pack_key(None),
+            Err(_) => {
+                godot_error!("cuewerk: a pack key is 32 bytes");
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Loads a project file (KDL, or a `.cwpack` from `cuewerk pack`) and switches the buses and sounds to it.
+    /// Returns "" or the error.
     #[func]
     fn load_project(&mut self, path: GString) -> GString {
         let (Some(lib), Some(ctl)) = (&self.lib, &mut self.ctl) else { return "cuewerk: not ready yet".into() };
