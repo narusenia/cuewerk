@@ -18,3 +18,18 @@ run = ["cargo build -p cuewerk-godot", "godot --headless --path godot/demo --imp
 [tasks.unity-plugin]
 description = "Build the native library for the Unity package (macOS) into unity/Plugins/macOS"
 run = ["cargo build --release -p cuewerk-ffi", "mkdir -p unity/Plugins/macOS", "cp target/release/libcuewerk_ffi.dylib unity/Plugins/macOS/"]
+
+[tasks.unity-plugin-android]
+description = "Build the arm64 Android library for the Unity package into unity/Plugins/Android/arm64-v8a (set ANDROID_NDK_HOME, e.g. Unity's PlaybackEngines/AndroidPlayer/NDK)"
+run = '''
+set -e
+: "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an Android NDK}"
+bin="$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)"
+# AAudio (cpal's Android backend) needs API level 26.
+CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang" \
+CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang" \
+AR_aarch64_linux_android="$bin/llvm-ar" \
+cargo build --release -p cuewerk-ffi --target aarch64-linux-android
+mkdir -p unity/Plugins/Android/arm64-v8a
+cp target/aarch64-linux-android/release/libcuewerk_ffi.so unity/Plugins/Android/arm64-v8a/
+'''
