@@ -39,7 +39,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
     let (Some(file), Some(out)) = (file, out) else { return Err(USAGE.into()) };
     let lib = Library::new(rate);
-    let cues = engine::load_file(&lib, &file).map_err(|e| e.to_string())?;
+    let project = engine::load_project(&lib, &file).map_err(|e| e.to_string())?;
+    let cues = &project.cues;
     let cue = match &cue {
         Some(name) => cues.iter().find(|c| &c.def.name == name).ok_or_else(|| format!("no cue \"{name}\" in {}", file.display()))?,
         None => cues.first().ok_or_else(|| format!("no cue in {}", file.display()))?,
@@ -51,7 +52,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         None => vec![],
     };
-    let r = offline::render(&lib, cue, &ops, length)?;
+    let r = offline::render(&lib, &project, cue, &ops, length)?;
     offline::write_wav(&out, rate, &r.audio)?;
     eprintln!("{}: {:.3} s, {} events", out.display(), r.audio.len() as f64 / 2.0 / rate as f64, r.events.len());
     Ok(())

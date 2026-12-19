@@ -20,7 +20,24 @@
 //! }
 //! ```
 //!
-//! Unknown properties on `cue` are kept as metadata for the game; anything else unknown is an error.
+//! A file is a project: besides cues it may hold buses, project parameters and sound effects (REQ-CORE-003).
+//!
+//! ```kdl
+//! bus "Music" volume=-4 {
+//!     compressor sidechain="SFX" threshold=-18 ratio=2 attack=2 release=60   // ms
+//!     lowpass cutoff=20000
+//!     spectrum
+//! }
+//! bus "Room" send="SFX" { reverb room=0.5 damping=0.5 wet=0.2 dry=1 }
+//! bus "SFX"
+//! bus "Master" { limiter ceiling=-0.3 }      // always there; defined here only to add effects
+//! param "far" default=0 { lowpass "Music" 0 12000 1 220; volume "Music" 0 0 1 -6 }
+//! sound "click" "click.wav" bus="SFX" gain=-3
+//! cue "battle" bpm=184 bus="Music" { ... stinger "win" "win.wav" bus="SFX" }
+//! ```
+//!
+//! Buses send to `Master` unless `send=` names another. Unknown properties on `cue` are kept as metadata
+//! for the game; anything else unknown is an error.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -79,9 +96,84 @@ impl Timing {
     }
 }
 
+/// Everything one file defines.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Project {
+    /// Always holds `Master`.
+    pub buses: Vec<Bus>,
+    pub params: Vec<ProjectParam>,
+    pub sounds: Vec<Sound>,
+    pub cues: Vec<Cue>,
+}
+
+impl Project {
+    pub fn bus(&self, name: &str) -> Option<usize> {
+        self.buses.iter().position(|b| b.name == name)
+    }
+    pub fn master(&self) -> usize {
+        self.bus(MASTER).expect("projects always hold Master")
+    }
+    pub fn param(&self, name: &str) -> Option<usize> {
+        self.params.iter().position(|p| p.name == name)
+    }
+    pub fn sound(&self, name: &str) -> Option<usize> {
+        self.sounds.iter().position(|s| s.name == name)
+    }
+    pub fn cue(&self, name: &str) -> Option<&Cue> {
+        self.cues.iter().find(|c| c.name == name)
+    }
+}
+
+pub const MASTER: &str = "Master";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bus {
+    pub name: String,
+    /// Bus this one feeds; `None` only for `Master`.
+    pub send: Option<usize>,
+    pub volume_db: f32,
+    pub effects: Vec<Effect>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    /// Ducks the bus by the level of `sidechain` (or its own level). Times in ms.
+    Compressor { sidechain: Option<usize>, threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32 },
+    Lowpass { cutoff_hz: f32 },
+    Reverb { room: f32, damping: f32, wet: f32, dry: f32 },
+    Limiter { ceiling_db: f32 },
+    /// Keeps recent samples so the game can read band levels.
+    Spectrum,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BusTarget {
+    /// Bus volume in dB, on top of `volume=`.
+    Volume(usize),
+    /// Cutoff in Hz of the bus's first `lowpass`.
+    Lowpass(usize),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectParam {
+    pub name: String,
+    pub default: f32,
+    pub targets: Vec<(BusTarget, Vec<(f32, f32)>)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sound {
+    pub name: String,
+    pub file: PathBuf,
+    pub bus: usize,
+    pub gain_db: f32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cue {
     pub name: String,
+    /// Bus the music plays on.
+    pub bus: usize,
     pub bpm: f64,
     pub meter: u32,
     /// Unknown `cue` properties, for the game (title, key, ...).
@@ -155,7 +247,13 @@ pub struct ParamTarget {
 impl ParamTarget {
     /// The curve's value at `x`, linear between points and flat beyond the ends.
     pub fn eval(&self, x: f32) -> f32 {
-        let c = &self.curve;
+        eval_curve(&self.curve, x)
+    }
+}
+
+/// A curve's value at `x`, linear between (x, y) points and flat beyond the ends.
+pub fn eval_curve(c: &[(f32, f32)], x: f32) -> f32 {
+    {
         if x <= c[0].0 {
             return c[0].1;
         }
@@ -174,6 +272,8 @@ pub struct Stinger {
     pub name: String,
     pub file: PathBuf,
     pub gain_db: f32,
+    /// Bus to play on; `None` means the cue's bus. Stingers are never ducked by the cue's own `duck`.
+    pub bus: Option<usize>,
 }
 
 impl Cue {
@@ -198,7 +298,7 @@ impl Cue {
 }
 
 /// Reads every cue in a KDL file. File paths in the cues are resolved against the file's folder.
-pub fn read_file(path: &Path) -> Result<Vec<Cue>, LoadError> {
+pub fn read_file(path: &Path) -> Result<Project, LoadError> {
     let src = std::fs::read_to_string(path).map_err(|e| LoadError {
         file: path.to_path_buf(),
         line: 0,
@@ -208,7 +308,7 @@ pub fn read_file(path: &Path) -> Result<Vec<Cue>, LoadError> {
 }
 
 /// Parses KDL text; `path` names the file in errors and anchors relative file paths.
-pub fn parse(src: &str, path: &Path) -> Result<Vec<Cue>, LoadError> {
+pub fn parse(src: &str, path: &Path) -> Result<Project, LoadError> {
     let p = Parser { src, path, dir: path.parent().unwrap_or(Path::new("")) };
     let doc = KdlDocument::parse_v2(src).map_err(|e| {
         let d = e.diagnostics.first();
@@ -240,7 +340,7 @@ impl Parser<'_> {
         Err(LoadError { file: self.path.to_path_buf(), line: self.line_at(node.span().offset()), message: message.into() })
     }
 
-    fn document(&self, doc: &KdlDocument) -> R<Vec<Cue>> {
+    fn document(&self, doc: &KdlDocument) -> R<Project> {
         let nodes = doc.nodes();
         let Some(head) = nodes.first().filter(|n| n.name().value() == "cuewerk") else {
             return Err(LoadError {
@@ -254,25 +354,163 @@ impl Parser<'_> {
             Some(v) if v >= 1 => {}
             _ => return self.err(head, "`cuewerk` needs a version number"),
         }
-        let mut cues = Vec::new();
-        for n in &nodes[1..] {
+        let nodes = &nodes[1..];
+        let mut pr = Project { buses: vec![], params: vec![], sounds: vec![], cues: vec![] };
+        // Buses first, so anything can name any bus regardless of order.
+        let bus_nodes: Vec<&KdlNode> = nodes.iter().filter(|n| n.name().value() == "bus").collect();
+        for n in &bus_nodes {
+            let name = self.arg_str(n, 0)?.to_string();
+            if pr.bus(&name).is_some() {
+                return self.err(n, format!("bus \"{name}\" is defined twice"));
+            }
+            pr.buses.push(Bus { name, send: None, volume_db: 0.0, effects: vec![] });
+        }
+        if pr.bus(MASTER).is_none() {
+            pr.buses.push(Bus { name: MASTER.into(), send: None, volume_db: 0.0, effects: vec![] });
+        }
+        for (i, n) in bus_nodes.iter().enumerate() {
+            self.bus(&mut pr, i, n)?;
+        }
+        self.check_bus_cycles(&pr, &bus_nodes)?;
+        for n in nodes {
             match n.name().value() {
+                "bus" => {}
+                "param" => {
+                    self.allow(n, &["default"])?;
+                    let name = self.arg_str(n, 0)?.to_string();
+                    if pr.param(&name).is_some() {
+                        return self.err(n, format!("param \"{name}\" is defined twice"));
+                    }
+                    let default = match n.get("default") {
+                        Some(v) => self.num(n, v, "default")? as f32,
+                        None => 0.0,
+                    };
+                    let mut targets = vec![];
+                    for t in n.children().map_or(&[][..], |d| d.nodes()) {
+                        self.allow(t, &[])?;
+                        let bus = self.bus_ref(&pr, t, &KdlValue::String(self.arg_str(t, 0)?.into()))?;
+                        let target = match t.name().value() {
+                            "volume" => BusTarget::Volume(bus),
+                            "lowpass" => {
+                                if !pr.buses[bus].effects.iter().any(|e| matches!(e, Effect::Lowpass { .. })) {
+                                    return self.err(t, format!("bus \"{}\" has no lowpass", pr.buses[bus].name));
+                                }
+                                BusTarget::Lowpass(bus)
+                            }
+                            other => return self.err(t, format!("unknown param target `{other}` (expected `volume` or `lowpass`)")),
+                        };
+                        targets.push((target, self.curve(t, 1)?));
+                    }
+                    pr.params.push(ProjectParam { name, default, targets });
+                }
+                "sound" => {
+                    self.allow(n, &["gain", "bus"])?;
+                    let name = self.arg_str(n, 0)?.to_string();
+                    if pr.sound(&name).is_some() {
+                        return self.err(n, format!("sound \"{name}\" is defined twice"));
+                    }
+                    let bus = match n.get("bus") {
+                        Some(v) => self.bus_ref(&pr, n, v)?,
+                        None => pr.master(),
+                    };
+                    pr.sounds.push(Sound { name, file: self.dir.join(self.arg_str(n, 1)?), bus, gain_db: self.gain(n)? });
+                }
                 "cue" => {
-                    let cue = self.cue(n)?;
-                    if cues.iter().any(|c: &Cue| c.name == cue.name) {
+                    let cue = self.cue(n, &pr)?;
+                    if pr.cue(&cue.name).is_some() {
                         return self.err(n, format!("cue \"{}\" is defined twice", cue.name));
                     }
-                    cues.push(cue);
+                    pr.cues.push(cue);
                 }
-                other => return self.err(n, format!("unknown node `{other}` (expected `cue`)")),
+                other => return self.err(n, format!("unknown node `{other}` (expected cue, bus, param or sound)")),
             }
         }
-        Ok(cues)
+        Ok(pr)
     }
 
-    fn cue(&self, n: &KdlNode) -> R<Cue> {
+    fn bus(&self, pr: &mut Project, i: usize, n: &KdlNode) -> R<()> {
+        self.allow(n, &["send", "volume"])?;
+        let send = match n.get("send") {
+            Some(v) => Some(self.bus_ref(pr, n, v)?),
+            None if pr.buses[i].name == MASTER => None,
+            None => Some(pr.master()),
+        };
+        if send == Some(i) {
+            return self.err(n, "a bus cannot send to itself");
+        }
+        let volume_db = match n.get("volume") {
+            Some(v) => self.num(n, v, "volume")? as f32,
+            None => 0.0,
+        };
+        let mut effects = vec![];
+        for e in n.children().map_or(&[][..], |d| d.nodes()) {
+            let f = |key: &str, default: f32| -> R<f32> {
+                match e.get(key) {
+                    Some(v) => Ok(self.num(e, v, key)? as f32),
+                    None => Ok(default),
+                }
+            };
+            effects.push(match e.name().value() {
+                "compressor" => {
+                    self.allow(e, &["sidechain", "threshold", "ratio", "attack", "release"])?;
+                    let sidechain = match e.get("sidechain") {
+                        Some(v) => Some(self.bus_ref(pr, e, v)?),
+                        None => None,
+                    };
+                    let ratio = f("ratio", 2.0)?;
+                    if ratio < 1.0 {
+                        return self.err(e, "ratio must be at least 1");
+                    }
+                    Effect::Compressor { sidechain, threshold_db: f("threshold", -18.0)?, ratio, attack_ms: f("attack", 2.0)?, release_ms: f("release", 60.0)? }
+                }
+                "lowpass" => {
+                    self.allow(e, &["cutoff"])?;
+                    Effect::Lowpass { cutoff_hz: f("cutoff", 20000.0)? }
+                }
+                "reverb" => {
+                    self.allow(e, &["room", "damping", "wet", "dry"])?;
+                    Effect::Reverb { room: f("room", 0.5)?, damping: f("damping", 0.5)?, wet: f("wet", 0.2)?, dry: f("dry", 1.0)? }
+                }
+                "limiter" => {
+                    self.allow(e, &["ceiling"])?;
+                    Effect::Limiter { ceiling_db: f("ceiling", -0.3)? }
+                }
+                "spectrum" => {
+                    self.allow(e, &[])?;
+                    Effect::Spectrum
+                }
+                other => return self.err(e, format!("unknown effect `{other}` (expected compressor, lowpass, reverb, limiter or spectrum)")),
+            });
+        }
+        let b = &mut pr.buses[i];
+        (b.send, b.volume_db, b.effects) = (send, volume_db, effects);
+        Ok(())
+    }
+
+    /// Sends and sidechains must not loop: a bus is mixed after everything it hears.
+    fn check_bus_cycles(&self, pr: &Project, nodes: &[&KdlNode]) -> R<()> {
+        if bus_order(pr).is_none() {
+            let n = nodes.first().copied();
+            return match n {
+                Some(n) => self.err(n, "buses send or sidechain in a loop"),
+                None => Ok(()),
+            };
+        }
+        Ok(())
+    }
+
+    fn bus_ref(&self, pr: &Project, n: &KdlNode, v: &KdlValue) -> R<usize> {
+        let name = v.as_string().unwrap_or_default();
+        match pr.bus(name) {
+            Some(i) => Ok(i),
+            None => self.err(n, format!("unknown bus \"{name}\"")),
+        }
+    }
+
+    fn cue(&self, n: &KdlNode, pr: &Project) -> R<Cue> {
         let mut cue = Cue {
             name: self.arg_str(n, 0)?.to_string(),
+            bus: pr.master(),
             bpm: 0.0,
             meter: 4,
             meta: vec![],
@@ -287,6 +525,7 @@ impl Parser<'_> {
             match key {
                 "bpm" => cue.bpm = self.num(n, e.value(), key)?,
                 "meter" => cue.meter = self.num(n, e.value(), key)? as u32,
+                "bus" => cue.bus = self.bus_ref(pr, n, e.value())?,
                 _ => cue.meta.push((key.to_string(), value_text(e.value()))),
             }
         }
@@ -405,12 +644,16 @@ impl Parser<'_> {
                     cue.params.push(Param { name, default, targets });
                 }
                 "stinger" => {
-                    self.allow(c, &["gain"])?;
+                    self.allow(c, &["gain", "bus"])?;
                     let name = self.arg_str(c, 0)?.to_string();
                     if cue.stinger(&name).is_some() {
                         return self.err(c, format!("stinger \"{name}\" is defined twice"));
                     }
-                    cue.stingers.push(Stinger { name, file: self.dir.join(self.arg_str(c, 1)?), gain_db: self.gain(c)? });
+                    let bus = match c.get("bus") {
+                        Some(v) => Some(self.bus_ref(pr, c, v)?),
+                        None => None,
+                    };
+                    cue.stingers.push(Stinger { name, file: self.dir.join(self.arg_str(c, 1)?), gain_db: self.gain(c)?, bus });
                 }
                 other => return self.err(c, format!("unknown node `{other}` in a cue")),
             }
@@ -490,6 +733,49 @@ impl Parser<'_> {
     }
 }
 
+/// Buses in mixing order: each after every bus that sends to it or keys its compressor. `None` on a loop.
+pub fn bus_order(pr: &Project) -> Option<Vec<usize>> {
+    let n = pr.buses.len();
+    // deps[b]: buses that must be mixed before b.
+    let mut deps = vec![vec![]; n];
+    for (i, b) in pr.buses.iter().enumerate() {
+        if let Some(s) = b.send {
+            deps[s].push(i);
+        }
+        for e in &b.effects {
+            if let Effect::Compressor { sidechain: Some(k), .. } = e
+                && *k != i
+            {
+                deps[i].push(*k);
+            }
+        }
+    }
+    let mut order = vec![];
+    let mut state = vec![0u8; n]; // 0 new, 1 visiting, 2 done
+    fn visit(b: usize, deps: &[Vec<usize>], state: &mut [u8], order: &mut Vec<usize>) -> bool {
+        match state[b] {
+            2 => return true,
+            1 => return false,
+            _ => {}
+        }
+        state[b] = 1;
+        for &d in &deps[b] {
+            if !visit(d, deps, state, order) {
+                return false;
+            }
+        }
+        state[b] = 2;
+        order.push(b);
+        true
+    }
+    for b in 0..n {
+        if !visit(b, &deps, &mut state, &mut order) {
+            return None;
+        }
+    }
+    Some(order)
+}
+
 fn value_text(v: &KdlValue) -> String {
     match v {
         KdlValue::String(s) => s.clone(),
@@ -517,7 +803,7 @@ cue "static_skyline_128" bpm=128 meter=4 key="A" title="Static Skyline 128" {
 
     #[test]
     fn reads_rhythema_song() {
-        let cues = parse(SKYLINE, Path::new("music/skyline.kdl")).unwrap();
+        let cues = parse(SKYLINE, Path::new("music/skyline.kdl")).unwrap().cues;
         let c = &cues[0];
         assert_eq!((c.name.as_str(), c.bpm, c.meter), ("static_skyline_128", 128.0, 4));
         assert_eq!(c.meta("title"), Some("Static Skyline 128"));
@@ -546,6 +832,29 @@ cue "static_skyline_128" bpm=128 meter=4 key="A" title="Static Skyline 128" {
     fn unknown_property_is_an_error() {
         let e = parse("cuewerk 1\ncue \"a\" bpm=120 { section \"x\" { part \"p\" \"p.wav\" gian=-3 } }", Path::new("a.kdl")).unwrap_err();
         assert!(e.message.contains("gian"), "{e}");
+    }
+
+    #[test]
+    fn buses_resolve_and_order() {
+        let src = r#"cuewerk 1
+bus "Music" { compressor sidechain="SFX"; lowpass }
+bus "Room" send="SFX" { reverb }
+bus "SFX"
+param "far" { lowpass "Music" 0 20000 1 200 }
+sound "click" "c.wav" bus="SFX"
+cue "a" bpm=120 bus="Music" { section "x" { part "p" "p.wav" }; stinger "s" "s.wav" bus="SFX" }
+"#;
+        let pr = parse(src, Path::new("a.kdl")).unwrap();
+        let (music, room, sfx, master) = (0, 1, 2, 3);
+        assert_eq!(pr.buses.iter().map(|b| b.send).collect::<Vec<_>>(), [Some(master), Some(sfx), Some(master), None]);
+        let order = bus_order(&pr).unwrap();
+        let at = |b| order.iter().position(|&x| x == b).unwrap();
+        assert!(at(room) < at(sfx) && at(sfx) < at(music) && at(music) < at(master));
+        assert_eq!((pr.cues[0].bus, pr.cues[0].stingers[0].bus, pr.sounds[0].bus), (music, Some(sfx), sfx));
+        let e = parse(r#"cuewerk 1; bus "A" send="B"; bus "B" send="A""#, Path::new("l.kdl")).unwrap_err();
+        assert!(e.message.contains("loop"), "{e}");
+        let e = parse(r#"cuewerk 1; param "p" { lowpass "Master" 0 1 1 2 }"#, Path::new("l.kdl")).unwrap_err();
+        assert!(e.message.contains("no lowpass"), "{e}");
     }
 
     #[test]

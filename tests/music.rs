@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cuewerk::clip::Library;
-use cuewerk::engine::{self, EventKind, LoadedCue};
+use cuewerk::engine::{self, EventKind, LoadedCue, LoadedProject};
 use cuewerk::offline::{self, parse_ops};
 
 const RATE: u32 = 8000;
@@ -20,6 +20,7 @@ fn wav(dir: &Path, name: &str, frames: usize, level: f32) {
 struct Fixture {
     _dir: tempfile::TempDir,
     lib: Library,
+    project: Arc<LoadedProject>,
     cue: Arc<LoadedCue>,
 }
 
@@ -48,12 +49,13 @@ cue "t" bpm=120 meter=4 {{
     );
     std::fs::write(d.join("t.kdl"), kdl).unwrap();
     let lib = Library::new(RATE);
-    let cue = engine::load_file(&lib, &d.join("t.kdl")).unwrap().remove(0);
-    Fixture { _dir: dir, lib, cue }
+    let project = engine::load_project(&lib, &d.join("t.kdl")).unwrap();
+    let cue = project.cues[0].clone();
+    Fixture { _dir: dir, lib, project, cue }
 }
 
 fn render(f: &Fixture, ops: &str, secs: f64) -> offline::Render {
-    offline::render(&f.lib, &f.cue, &parse_ops(ops).unwrap(), secs).unwrap()
+    offline::render(&f.lib, &f.project, &f.cue, &parse_ops(ops).unwrap(), secs).unwrap()
 }
 
 /// Left channel level at a frame.
@@ -134,8 +136,8 @@ fn beat_events_are_exact() {
     std::fs::write(dir.path().join("f.kdl"), r#"cuewerk 1
 cue "f" bpm=184 { section "l" next="l" { part "a" "l.wav" } }"#).unwrap();
     let lib = Library::new(RATE);
-    let cue = engine::load_file(&lib, &dir.path().join("f.kdl")).unwrap().remove(0);
-    let r = offline::render(&lib, &cue, &[], 2.0 * bar_len as f64 / RATE as f64).unwrap();
+    let pr = engine::load_project(&lib, &dir.path().join("f.kdl")).unwrap();
+    let r = offline::render(&lib, &pr, &pr.cues[0], &[], 2.0 * bar_len as f64 / RATE as f64).unwrap();
     let beats: Vec<_> = r.events.iter().filter_map(|e| match e.kind {
         EventKind::Beat(b) => Some((b, e.frame)),
         _ => None,
@@ -248,9 +250,9 @@ cue "static_skyline_128" bpm=128 meter=4 {{
     section "outro" {{ part "all" "{}" }}
 }}"#, f("intro"), f("loop"), f("outro"))).unwrap();
     let lib = Library::new(44100);
-    let cue = engine::load_file(&lib, &kdl).unwrap().remove(0);
+    let pr = engine::load_project(&lib, &kdl).unwrap();
     // Intro 4 bars, loop 40 bars twice, outro from bar 84.
-    let r = offline::render(&lib, &cue, &parse_ops("0 go_after outro 84").unwrap(), 400.0).unwrap();
+    let r = offline::render(&lib, &pr, &pr.cues[0], &parse_ops("0 go_after outro 84").unwrap(), 400.0).unwrap();
     let mut expect = vec![];
     for name in ["intro", "loop", "loop", "outro"] {
         let mut l = Library::new(44100);
@@ -260,4 +262,31 @@ cue "static_skyline_128" bpm=128 meter=4 {{
     }
     assert_eq!(r.audio.len(), expect.len());
     assert!(r.audio == expect, "first difference at frame {}", r.audio.iter().zip(&expect).position(|(a, b)| a != b).unwrap() / 2);
+}
+
+/// REQ-CORE-003: a sound on the SFX bus ducks the Music bus through its sidechain compressor, and only while it sounds.
+#[test]
+fn sfx_ducks_music() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(d, "loop.wav", BAR, 0.25);
+    wav(d, "boom.wav", RATE as usize / 2, 0.5);
+    std::fs::write(d.join("p.kdl"), r#"cuewerk 1
+bus "Music" { compressor sidechain="SFX" threshold=-30 ratio=4 attack=1 release=20; spectrum }
+bus "SFX"
+bus "Master" { limiter ceiling=0 }
+sound "boom" "boom.wav" bus="SFX"
+param "far" { volume "Music" 0 0 1 -12 }
+cue "m" bpm=120 bus="Music" { section "l" next="l" { part "a" "loop.wav" } }
+"#).unwrap();
+    let lib = Library::new(RATE);
+    let pr = engine::load_project(&lib, &d.join("p.kdl")).unwrap();
+    let r = offline::render(&lib, &pr, &pr.cues[0], &parse_ops("1.0 sound boom\n3.0 project_param far 1").unwrap(), 4.0).unwrap();
+    let music = |frame: usize| at(&r, frame) - if (8000..12000).contains(&frame) { 0.5 } else { 0.0 };
+    assert!(close(music(7999), 0.25));
+    // Ducked while the boom sounds: 0.5 is 24 dB over -30 dBFS, cut by 3/4 of that to 18 dB.
+    let ducked = music(11000);
+    assert!(ducked < 0.25 * 10f32.powf(-15.0 / 20.0), "{ducked}");
+    assert!(close(music(16000), 0.25), "back after the release: {}", music(16000));
+    assert!(close(music(3 * RATE as usize + 100), 0.25 * 10f32.powf(-12.0 / 20.0)), "project param lowers the bus");
 }

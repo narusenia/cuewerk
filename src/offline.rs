@@ -12,6 +12,9 @@
 //! bar:4    part drums off fade=2 bar
 //! bar:4    duck 6 1 1 now
 //! 0        seek 7.5
+//! 1.0      sound click           # a project sound effect
+//! 2.0      project_param far 0.5
+//! 2.0      bus_volume Music -6
 //! 60       stop
 //! ```
 
@@ -19,7 +22,7 @@ use std::sync::Arc;
 
 use crate::clip::Library;
 use crate::data::Timing;
-use crate::engine::{self, Event, EventKind, LoadedCue};
+use crate::engine::{self, Event, EventKind, LoadedCue, LoadedProject};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum At {
@@ -39,6 +42,9 @@ pub enum OpKind {
     Duck { db: f32, hold: f64, release: f64, at: Timing },
     Seek(f64),
     Stop,
+    Sound(String),
+    ProjectParam(String, f32),
+    BusVolume(String, f32),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -117,6 +123,9 @@ fn parse_line(line: &str) -> Result<Op, String> {
         },
         ("seek", [s]) => OpKind::Seek(num(s)?),
         ("stop", []) => OpKind::Stop,
+        ("sound", [s]) => OpKind::Sound(s.to_string()),
+        ("project_param", [p, v]) => OpKind::ProjectParam(p.to_string(), num(v)? as f32),
+        ("bus_volume", [b, db]) => OpKind::BusVolume(b.to_string(), num(db)? as f32),
         _ => return Err(format!("unknown op or wrong arguments: {name} {}", args.join(" "))),
     };
     Ok(Op { at, kind })
@@ -129,8 +138,9 @@ pub struct Render {
     pub events: Vec<Event>,
 }
 
-/// Plays `cue` from the start, applies `ops` on their frames and renders until the cue ends or `max_secs` pass.
-pub fn render(lib: &Library, cue: &Arc<LoadedCue>, ops: &[Op], max_secs: f64) -> Result<Render, String> {
+/// Plays `cue` from the start through `project`'s buses, applies `ops` on their frames and renders until the cue
+/// ends or `max_secs` pass.
+pub fn render(lib: &Library, project: &Arc<LoadedProject>, cue: &Arc<LoadedCue>, ops: &[Op], max_secs: f64) -> Result<Render, String> {
     let rate = lib.rate();
     let max = (max_secs * rate as f64).round() as u64;
     let frame_of = |at: &At| -> u64 {
@@ -144,6 +154,7 @@ pub fn render(lib: &Library, cue: &Arc<LoadedCue>, ops: &[Op], max_secs: f64) ->
     let mut ops: Vec<(u64, &Op)> = ops.iter().map(|o| (frame_of(&o.at), o)).collect();
     ops.sort_by_key(|o| o.0);
     let (mut eng, mut ctl) = engine::new(rate);
+    ctl.set_project(project).map_err(|e| e.to_string())?;
     let id = ctl.play(cue).map_err(|e| e.to_string())?;
     let mut audio = vec![];
     let mut events = vec![];
@@ -186,6 +197,9 @@ fn apply(ctl: &mut engine::Controller, id: u32, op: &OpKind) -> Result<(), engin
         OpKind::Duck { db, hold, release, at } => ctl.duck(id, *db, *hold, *release, *at),
         OpKind::Seek(s) => ctl.seek(id, *s),
         OpKind::Stop => ctl.stop(id),
+        OpKind::Sound(s) => ctl.play_sound(s),
+        OpKind::ProjectParam(p, v) => ctl.set_project_param(p, *v),
+        OpKind::BusVolume(b, db) => ctl.set_bus_volume(b, *db),
     }
 }
 

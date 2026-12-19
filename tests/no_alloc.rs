@@ -20,7 +20,13 @@ fn render_does_not_allocate() {
     w("outro.wav", 16000);
     w("hit.wav", 500);
     std::fs::write(d.join("a.kdl"), r#"cuewerk 1
-cue "a" bpm=120 {
+bus "Music" { compressor sidechain="SFX"; lowpass; spectrum }
+bus "Room" send="SFX" { reverb }
+bus "SFX"
+bus "Master" { limiter }
+param "far" { lowpass "Music" 0 20000 1 300 }
+sound "click" "hit.wav" bus="Room"
+cue "a" bpm=120 bus="Music" {
     section "intro" next="loop" { part "all" "intro.wav" }
     section "loop" next="loop" { part "drums" "loop.wav"; part "bass" "bass.wav"; marker "m" bar=2 }
     section "outro" { part "all" "outro.wav" }
@@ -29,8 +35,10 @@ cue "a" bpm=120 {
     stinger "hit" "hit.wav"
 }"#).unwrap();
     let lib = Library::new(rate);
-    let cue = engine::load_file(&lib, &d.join("a.kdl")).unwrap().remove(0);
+    let pr = engine::load_project(&lib, &d.join("a.kdl")).unwrap();
+    let cue = pr.cues[0].clone();
     let (mut eng, mut ctl) = engine::new(rate);
+    ctl.set_project(&pr).unwrap();
     let id = ctl.play(&cue).unwrap();
     let mut buf = vec![0.0f32; 4096 * 2];
     let mut step = |eng: &mut engine::Engine, ctl: &mut engine::Controller, n: usize| {
@@ -46,6 +54,9 @@ cue "a" bpm=120 {
     ctl.stinger(id, "hit", Timing::Beat).unwrap();
     ctl.duck(id, 6.0, 1.0, 1.0, Timing::Bar).unwrap();
     ctl.at_bar(id, 6, 1).unwrap();
+    ctl.play_sound("click").unwrap();
+    ctl.set_project_param("far", 0.5).unwrap();
+    ctl.set_bus_volume("SFX", -3.0).unwrap();
     ctl.go(id, "loop", Some(Timing::Bar), 1.0).unwrap();
     step(&mut eng, &mut ctl, 200);
     ctl.go_after(id, "outro", 20, Some(Timing::Every(2))).unwrap();

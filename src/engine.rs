@@ -14,12 +14,15 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::clip::{Clip, Library};
 use crate::clock::{Clock, Stamp};
-use crate::data::{self, Cue, LoadError, Target, Timing};
+use crate::data::{self, Cue, Effect, LoadError, Project, Target, Timing};
+use crate::fx::{Compressor, Limiter, Lowpass, Reverb, SpectrumTap};
+pub use crate::fx::db_to_lin;
 
 /// Frames rendered per inner block; host buffers of any size are split into these.
 pub const MAX_BLOCK: usize = 1024;
 const SCHED_CAP: usize = 64;
 const STINGER_CAP: usize = 16;
+const VOICE_CAP: usize = 64;
 /// Section and part lengths may miss whole bars by this much (rhythema used the same 2 ms).
 const BAR_TOLERANCE_SECS: f64 = 0.002;
 
@@ -30,7 +33,8 @@ pub struct LoadedCue {
     /// Frames per beat.
     spb: f64,
     sections: Vec<LoadedSection>,
-    stingers: Vec<(Clip, f32)>,
+    /// Clip, gain and the bus named on the stinger (`None`: the cue's bus).
+    stingers: Vec<(Clip, f32, Option<usize>)>,
     /// Parts named by some state's `parts=`; a state switches these and leaves the others alone.
     governed: Vec<bool>,
 }
@@ -85,7 +89,7 @@ pub fn load(lib: &Library, cue: &Cue, file: &Path) -> Result<Arc<LoadedCue>, Loa
     }
     let mut stingers = vec![];
     for s in &cue.stingers {
-        stingers.push((open(&s.file)?, db_to_lin(s.gain_db)));
+        stingers.push((open(&s.file)?, db_to_lin(s.gain_db), s.bus));
     }
     let mut governed = vec![false; cue.parts.len()];
     for st in &cue.states {
@@ -98,11 +102,193 @@ pub fn load(lib: &Library, cue: &Cue, file: &Path) -> Result<Arc<LoadedCue>, Loa
 
 /// Reads a KDL file and loads every cue in it (REQ-DATA-002: no build step).
 pub fn load_file(lib: &Library, path: &Path) -> Result<Vec<Arc<LoadedCue>>, LoadError> {
-    data::read_file(path)?.iter().map(|c| load(lib, c, path)).collect()
+    Ok(load_project(lib, path)?.cues.clone())
 }
 
-pub fn db_to_lin(db: f32) -> f32 {
-    if db <= -80.0 { 0.0 } else { 10f32.powf(db / 20.0) }
+/// A project file with its cues and sound effects opened (REQ-DATA-002, REQ-CORE-003).
+pub struct LoadedProject {
+    pub def: Project,
+    pub cues: Vec<Arc<LoadedCue>>,
+    sounds: Vec<(Clip, f32)>,
+    rate: u32,
+}
+
+impl LoadedProject {
+    pub fn cue(&self, name: &str) -> Option<&Arc<LoadedCue>> {
+        self.cues.iter().find(|c| c.def.name == name)
+    }
+}
+
+pub fn load_project(lib: &Library, path: &Path) -> Result<Arc<LoadedProject>, LoadError> {
+    let def = data::read_file(path)?;
+    let cues = def.cues.iter().map(|c| load(lib, c, path)).collect::<Result<_, _>>()?;
+    let mut sounds = vec![];
+    for s in &def.sounds {
+        let clip = lib.open(&s.file).map_err(|message| LoadError { file: path.to_path_buf(), line: 0, message })?;
+        sounds.push((clip, db_to_lin(s.gain_db)));
+    }
+    Ok(Arc::new(LoadedProject { def, cues, sounds, rate: lib.rate() }))
+}
+
+/// The bus graph on the audio thread: per-bus buffers and effects, mixed in dependency order.
+struct Mixer {
+    project: Arc<LoadedProject>,
+    bufs: Vec<Vec<f32>>,
+    buses: Vec<BusState>,
+    order: Vec<usize>,
+    master: usize,
+    key: Vec<f32>,
+    voices: Vec<(usize, u64)>,
+    param_values: Vec<f32>,
+}
+
+struct BusState {
+    volume: f32,
+    param_gain: f32,
+    send: Option<usize>,
+    fx: Vec<Fx>,
+}
+
+enum Fx {
+    Comp(Compressor, Option<usize>),
+    Lp(Lowpass),
+    Rev(Reverb),
+    Lim(Limiter),
+    Tap(Arc<SpectrumTap>),
+}
+
+impl Mixer {
+    /// Game thread: builds every buffer and effect; also returns the spectrum taps by bus.
+    fn build(project: &Arc<LoadedProject>) -> (Box<Mixer>, Vec<(usize, Arc<SpectrumTap>)>) {
+        let rate = project.rate;
+        let def = &project.def;
+        let mut taps = vec![];
+        let buses = def
+            .buses
+            .iter()
+            .enumerate()
+            .map(|(i, b)| BusState {
+                volume: db_to_lin(b.volume_db),
+                param_gain: 1.0,
+                send: b.send,
+                fx: b
+                    .effects
+                    .iter()
+                    .map(|e| match *e {
+                        Effect::Compressor { sidechain, threshold_db, ratio, attack_ms, release_ms } => {
+                            Fx::Comp(Compressor::new(rate, threshold_db, ratio, attack_ms, release_ms), sidechain)
+                        }
+                        Effect::Lowpass { cutoff_hz } => Fx::Lp(Lowpass::new(rate, cutoff_hz)),
+                        Effect::Reverb { room, damping, wet, dry } => Fx::Rev(Reverb::new(rate, room, damping, wet, dry)),
+                        Effect::Limiter { ceiling_db } => Fx::Lim(Limiter::new(rate, ceiling_db)),
+                        Effect::Spectrum => {
+                            let t = Arc::new(SpectrumTap::new(rate));
+                            taps.push((i, Arc::clone(&t)));
+                            Fx::Tap(t)
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        let mut m = Mixer {
+            project: Arc::clone(project),
+            bufs: vec![vec![0.0; MAX_BLOCK * 2]; def.buses.len()],
+            buses,
+            order: data::bus_order(def).expect("checked when the file was read"),
+            master: def.master(),
+            key: vec![0.0; MAX_BLOCK * 2],
+            voices: Vec::with_capacity(VOICE_CAP),
+            param_values: def.params.iter().map(|p| p.default).collect(),
+        };
+        m.update_params();
+        (Box::new(m), taps)
+    }
+
+    fn update_params(&mut self) {
+        for b in &mut self.buses {
+            b.param_gain = 1.0;
+        }
+        for (p, &v) in self.project.def.params.iter().zip(&self.param_values) {
+            for (target, curve) in &p.targets {
+                let y = data::eval_curve(curve, v);
+                match *target {
+                    data::BusTarget::Volume(b) => self.buses[b].param_gain *= db_to_lin(y),
+                    data::BusTarget::Lowpass(b) => {
+                        if let Some(Fx::Lp(lp)) = self.buses[b].fx.iter_mut().find(|f| matches!(f, Fx::Lp(_))) {
+                            lp.set_cutoff(y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A bus index from a cue, or Master when the cue came from another project.
+    fn bus(&self, b: usize) -> usize {
+        if b < self.bufs.len() { b } else { self.master }
+    }
+
+    fn mix_voices(&mut self, n: usize) {
+        let mut i = 0;
+        while i < self.voices.len() {
+            let (s, pos) = self.voices[i];
+            let (clip, gain) = &self.project.sounds[s];
+            let b = self.project.def.sounds[s].bus;
+            let key = &mut self.key[..n * 2];
+            clip.read(pos, key);
+            for (o, v) in self.bufs[b][..n * 2].iter_mut().zip(key.iter()) {
+                *o += v * gain;
+            }
+            if pos + n as u64 >= clip.frames() {
+                self.voices.swap_remove(i);
+            } else {
+                self.voices[i].1 += n as u64;
+                i += 1;
+            }
+        }
+    }
+
+    /// Runs every bus's effects in order, sends it on, and adds Master to `out`.
+    fn finish(&mut self, out: &mut [f32]) {
+        let n = out.len();
+        for oi in 0..self.order.len() {
+            let b = self.order[oi];
+            for fi in 0..self.buses[b].fx.len() {
+                if let Fx::Comp(_, side) = &self.buses[b].fx[fi] {
+                    let k = side.unwrap_or(b);
+                    self.key[..n].copy_from_slice(&self.bufs[k][..n]);
+                }
+                let buf = &mut self.bufs[b][..n];
+                match &mut self.buses[b].fx[fi] {
+                    Fx::Comp(c, _) => c.process(buf, &self.key[..n]),
+                    Fx::Lp(l) => l.process(buf),
+                    Fx::Rev(r) => r.process(buf),
+                    Fx::Lim(l) => l.process(buf),
+                    Fx::Tap(t) => t.push(buf),
+                }
+            }
+            let g = self.buses[b].volume * self.buses[b].param_gain;
+            match self.buses[b].send {
+                Some(s) => {
+                    let (src, dst) = if b < s {
+                        let (a, z) = self.bufs.split_at_mut(s);
+                        (&a[b], &mut z[0])
+                    } else {
+                        let (a, z) = self.bufs.split_at_mut(b);
+                        (&z[0], &mut a[s])
+                    };
+                    for (d, v) in dst[..n].iter_mut().zip(&src[..n]) {
+                        *d += v * g;
+                    }
+                }
+                None => {
+                    for (o, v) in out.iter_mut().zip(&self.bufs[b][..n]) {
+                        *o += v * g;
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub type PlayerId = u32;
@@ -144,6 +330,16 @@ enum Command {
     Duck { id: PlayerId, db: f32, hold_beats: f64, release_beats: f64, at: Timing },
     Stinger(PlayerId, usize, Timing),
     Seek(PlayerId, u64),
+    Mixer(Box<Mixer>),
+    Sound(usize),
+    ProjectParam(usize, f32),
+    BusVolume(usize, f32),
+}
+
+/// What the audio thread hands back to be freed on the game thread.
+enum Trash {
+    Player(#[allow(dead_code)] Box<Player>),
+    Mixer(#[allow(dead_code)] Box<Mixer>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -170,6 +366,13 @@ pub fn new(rate: u32) -> (Engine, Controller) {
     let (cmd_tx, cmd_rx) = RingBuffer::new(256);
     let (ev_tx, ev_rx) = RingBuffer::new(4096);
     let (trash_tx, trash_rx) = RingBuffer::new(64);
+    let empty = Arc::new(LoadedProject {
+        def: data::parse("cuewerk 1", Path::new("")).expect("an empty project parses"),
+        cues: vec![],
+        sounds: vec![],
+        rate,
+    });
+    let (mixer, _) = Mixer::build(&empty);
     let stamp = Arc::new(Stamp::new());
     let engine = Engine {
         frame: 0,
@@ -177,6 +380,7 @@ pub fn new(rate: u32) -> (Engine, Controller) {
         events: ev_tx,
         trash: trash_tx,
         players: Vec::with_capacity(32),
+        mixer,
         stamp: Arc::clone(&stamp),
     };
     let ctl = Controller {
@@ -186,6 +390,8 @@ pub fn new(rate: u32) -> (Engine, Controller) {
         next_id: 1,
         cues: HashMap::new(),
         clock: Clock::new(rate, stamp),
+        project: empty,
+        taps: vec![],
     };
     (engine, ctl)
 }
@@ -194,7 +400,8 @@ pub struct Engine {
     frame: u64,
     commands: Consumer<Command>,
     events: Producer<Event>,
-    trash: Producer<Box<Player>>,
+    trash: Producer<Trash>,
+    mixer: Box<Mixer>,
     #[allow(clippy::vec_box)] // players arrive boxed through the command queue and are not moved again
     players: Vec<Box<Player>>,
     stamp: Arc<Stamp>,
@@ -215,25 +422,62 @@ impl Engine {
         }
         for chunk in out.chunks_mut(MAX_BLOCK * 2) {
             chunk.fill(0.0);
+            let n = chunk.len() / 2;
+            for b in &mut self.mixer.bufs {
+                b[..n * 2].fill(0.0);
+            }
             let mut i = 0;
             while i < self.players.len() {
                 let p = &mut self.players[i];
-                p.render(chunk, self.frame, &mut self.events);
+                p.render(&mut self.mixer, n, self.frame, &mut self.events);
                 if p.ended {
                     let dead = self.players.swap_remove(i);
                     // shortcut: drops on the audio thread if the game stops polling for 64 ended players.
-                    let _ = self.trash.push(dead);
+                    let _ = self.trash.push(Trash::Player(dead));
                 } else {
                     i += 1;
                 }
             }
-            self.frame += chunk.len() as u64 / 2;
+            self.mixer.mix_voices(n);
+            self.mixer.finish(chunk);
+            self.frame += n as u64;
         }
     }
 
     fn apply(&mut self, cmd: Command) {
+        match cmd {
+            Command::Mixer(mut m) => {
+                // Keep the voices of the old mixer only if they index the same sounds.
+                if Arc::ptr_eq(&m.project, &self.mixer.project) {
+                    std::mem::swap(&mut m.voices, &mut self.mixer.voices);
+                }
+                let old = std::mem::replace(&mut self.mixer, m);
+                let _ = self.trash.push(Trash::Mixer(old));
+                return;
+            }
+            Command::Sound(s) => {
+                if s < self.mixer.project.sounds.len() && self.mixer.voices.len() < VOICE_CAP {
+                    self.mixer.voices.push((s, 0));
+                }
+                return;
+            }
+            Command::ProjectParam(i, v) => {
+                if let Some(x) = self.mixer.param_values.get_mut(i) {
+                    *x = v;
+                    self.mixer.update_params();
+                }
+                return;
+            }
+            Command::BusVolume(b, db) => {
+                if let Some(bus) = self.mixer.buses.get_mut(b) {
+                    bus.volume = db_to_lin(db);
+                }
+                return;
+            }
+            _ => {}
+        }
         let id = match &cmd {
-            Command::Play(_) => 0,
+            Command::Play(_) | Command::Mixer(_) | Command::Sound(_) | Command::ProjectParam(..) | Command::BusVolume(..) => 0,
             Command::Stop(id) | Command::State(id, _) | Command::Param(id, ..) | Command::AtBar(id, ..) => *id,
             Command::Stinger(id, ..) | Command::Seek(id, _) => *id,
             Command::Go { id, .. } | Command::Part { id, .. } | Command::Duck { id, .. } => *id,
@@ -247,7 +491,7 @@ impl Engine {
         let Some(p) = self.players.iter_mut().find(|p| p.id == id) else { return };
         let ev = &mut self.events;
         match cmd {
-            Command::Play(_) => unreachable!(),
+            Command::Play(_) | Command::Mixer(_) | Command::Sound(_) | Command::ProjectParam(..) | Command::BusVolume(..) => unreachable!(),
             Command::Stop(_) => {
                 p.ended = true;
                 p.emit(ev, frame, p.pos, EventKind::Ended);
@@ -279,7 +523,9 @@ impl Engine {
 pub struct Controller {
     commands: Producer<Command>,
     events: Consumer<Event>,
-    trash: Consumer<Box<Player>>,
+    trash: Consumer<Trash>,
+    project: Arc<LoadedProject>,
+    taps: Vec<(usize, Arc<SpectrumTap>)>,
     next_id: PlayerId,
     cues: HashMap<PlayerId, Arc<LoadedCue>>,
     pub clock: Clock,
@@ -366,6 +612,44 @@ impl Controller {
         let c = self.cue(id)?;
         let frame = (secs.max(0.0) * c.rate as f64).round() as u64;
         self.send(Command::Seek(id, frame))
+    }
+
+    /// Switches the buses, project parameters and sounds to `project`'s (REQ-CORE-003).
+    pub fn set_project(&mut self, project: &Arc<LoadedProject>) -> Result<(), Error> {
+        let (m, taps) = Mixer::build(project);
+        self.send(Command::Mixer(m))?;
+        self.project = Arc::clone(project);
+        self.taps = taps;
+        Ok(())
+    }
+
+    fn project_lookup(&self, kind: &'static str, name: &str, f: impl Fn(&Project, &str) -> Option<usize>) -> Result<usize, Error> {
+        f(&self.project.def, name).ok_or_else(|| Error::Unknown { kind, name: name.into(), cue: "(project)".into() })
+    }
+
+    /// Plays a sound effect from the project on its bus, now.
+    pub fn play_sound(&mut self, sound: &str) -> Result<(), Error> {
+        let s = self.project_lookup("sound", sound, Project::sound)?;
+        self.send(Command::Sound(s))
+    }
+
+    pub fn set_project_param(&mut self, param: &str, value: f32) -> Result<(), Error> {
+        let p = self.project_lookup("param", param, Project::param)?;
+        self.send(Command::ProjectParam(p, value.clamp(0.0, 1.0)))
+    }
+
+    pub fn set_bus_volume(&mut self, bus: &str, db: f32) -> Result<(), Error> {
+        let b = self.project_lookup("bus", bus, Project::bus)?;
+        self.send(Command::BusVolume(b, db))
+    }
+
+    /// Band levels of a bus with a `spectrum` effect: `count` bands from `low` to `high` Hz, log spaced.
+    pub fn spectrum(&self, bus: &str, count: usize, low: f32, high: f32) -> Result<Vec<f32>, Error> {
+        let b = self.project_lookup("bus", bus, Project::bus)?;
+        match self.taps.iter().find(|(i, _)| *i == b) {
+            Some((_, t)) => Ok(t.bands(count, low, high)),
+            None => Err(Error::Unknown { kind: "spectrum on bus", name: bus.into(), cue: "(project)".into() }),
+        }
     }
 
     /// Takes the events the audio thread has sent since the last call, and frees ended players.
@@ -460,7 +744,7 @@ struct Player {
     part: Vec<Ramp>,
     param_values: Vec<f32>,
     param_gain: Vec<f32>,
-    lowpass: Option<Biquad>,
+    lowpass: Option<Lowpass>,
     sched: Vec<(u64, Action)>,
     go: Option<(usize, u64, u64)>,
     deferred_go: Option<(usize, Option<Timing>, i64)>,
@@ -487,7 +771,7 @@ impl Player {
             part: vec![Ramp { from: 1.0, to: 1.0, start: 0, len: 0 }; parts],
             param_values: cue.def.params.iter().map(|p| p.default).collect(),
             param_gain: vec![1.0; parts],
-            lowpass: has_lowpass.then(|| Biquad::new(cue.rate)),
+            lowpass: has_lowpass.then(|| Lowpass::new(cue.rate, cue.rate as f32 / 2.0)),
             sched: Vec::with_capacity(SCHED_CAP),
             go: None,
             deferred_go: None,
@@ -644,8 +928,8 @@ impl Player {
         self.sched.clear();
     }
 
-    fn render(&mut self, out: &mut [f32], frame0: u64, ev: &mut Producer<Event>) {
-        let n = out.len() as u64 / 2;
+    fn render(&mut self, mixer: &mut Mixer, n: usize, frame0: u64, ev: &mut Producer<Event>) {
+        let n = n as u64;
         let p0 = self.pos;
         let end = p0 + n;
         let mut p = p0;
@@ -667,7 +951,7 @@ impl Player {
             debug_assert!(e > p, "everything due at {p} was applied");
             let lo = ((p - p0) * 2) as usize;
             let hi = ((e - p0) * 2) as usize;
-            self.mix_range(p, e, &mut out[lo..hi]);
+            self.mix_range(p, e, mixer, lo, hi);
             p = e;
             self.pos = p;
         }
@@ -765,7 +1049,9 @@ impl Player {
         }
     }
 
-    fn mix_range(&mut self, p: u64, e: u64, out: &mut [f32]) {
+    fn mix_range(&mut self, p: u64, e: u64, mixer: &mut Mixer, lo: usize, hi: usize) {
+        let mb = mixer.bus(self.cue.def.bus);
+        let out = &mut mixer.bufs[mb][lo..hi];
         let n = (e - p) as usize;
         let mix = &mut self.mix[..n * 2];
         mix.fill(0.0);
@@ -822,58 +1108,21 @@ impl Player {
         for (o, m) in out.iter_mut().zip(mix.iter()) {
             *o += m;
         }
+        let cue_bus = self.cue.def.bus;
         let mut i = 0;
         while i < self.stingers.len() {
             let v = &self.stingers[i];
-            let (clip, gain) = &self.cue.stingers[v.idx];
+            let (clip, gain, bus) = &self.cue.stingers[v.idx];
             let read = &mut self.read[..n * 2];
             clip.read(p - v.start, read);
-            for (o, s) in out.iter_mut().zip(read.iter()) {
+            let b = mixer.bus(bus.unwrap_or(cue_bus));
+            for (o, s) in mixer.bufs[b][lo..hi].iter_mut().zip(read.iter()) {
                 *o += s * gain;
             }
             if e - v.start >= clip.frames() {
                 self.stingers.swap_remove(i);
             } else {
                 i += 1;
-            }
-        }
-    }
-}
-
-/// RBJ low-pass, stereo.
-struct Biquad {
-    rate: f32,
-    b: [f32; 3],
-    a: [f32; 2],
-    z: [[f32; 2]; 2],
-}
-
-impl Biquad {
-    fn new(rate: u32) -> Biquad {
-        let mut b = Biquad { rate: rate as f32, b: [1.0, 0.0, 0.0], a: [0.0, 0.0], z: [[0.0; 2]; 2] };
-        b.set_cutoff(rate as f32 / 2.0);
-        b
-    }
-
-    fn set_cutoff(&mut self, hz: f32) {
-        let hz = hz.clamp(10.0, self.rate * 0.49);
-        let w = std::f32::consts::TAU * hz / self.rate;
-        let alpha = w.sin() / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
-        let cos = w.cos();
-        let a0 = 1.0 + alpha;
-        let b1 = (1.0 - cos) / a0;
-        self.b = [b1 / 2.0, b1, b1 / 2.0];
-        self.a = [-2.0 * cos / a0, (1.0 - alpha) / a0];
-    }
-
-    fn process(&mut self, buf: &mut [f32]) {
-        for fr in buf.as_chunks_mut::<2>().0 {
-            for (c, x) in fr.iter_mut().enumerate() {
-                let z = &mut self.z[c];
-                let y = self.b[0] * *x + z[0];
-                z[0] = self.b[1] * *x - self.a[0] * y + z[1];
-                z[1] = self.b[2] * *x - self.a[1] * y;
-                *x = y;
             }
         }
     }
