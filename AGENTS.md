@@ -9,7 +9,6 @@ Interactive music middleware for games, written in Rust, used from Godot and Uni
 - Decisions: `docs/adr/`
 - Session handoffs: `docs/handoff/handoff_YYYY-MM-DD.md` (never at the repository root)
 - Agent rules: `.agents/rules/` (`.claude/` only holds symlinks into `.agents/`)
-- First users: rhythema (Godot, `~/ghq/tangled.org/narusenia.tngl.sh/rhythema`) and Rhythma (Unity, `~/UnityProjects/Rhythma`)
 
 ## Rules
 

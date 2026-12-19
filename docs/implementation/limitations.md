@@ -4,11 +4,11 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Heard-time accuracy with engine-fed output (REQ-CORE-002)
 
-- Heard time depends on the output latency the engine reports; compared against direct device output in v0.5.
+- Heard time depends on the output latency the engine reports; compared against direct device output in v0.4.
 
 ## Ducking threshold (REQ-CORE-003)
 
-- No pass threshold in dB is set for ducking; decided by ear when rhythema switches over (v0.3).
+- No pass threshold in dB is set for ducking; decided by ear when the first Godot game switches over (v0.6).
 
 ## Linux (REQ-CORE-006, REQ-BIND-001)
 
@@ -16,7 +16,7 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Engine parity (REQ-BIND-005)
 
-- Floating-point differences between builds may keep Godot and Unity from matching sample for sample; checked in v0.6, where a tolerance is set if needed.
+- Floating-point differences between builds may keep Godot and Unity from matching sample for sample; checked in v0.3, where a tolerance is set if needed.
 
 ## Shipping format (REQ-DATA-005)
 
@@ -24,7 +24,7 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Unity engine output (REQ-BIND-003)
 
-- `OnAudioFilterRead` or a native audio plugin: not decided; decided in v0.6.
+- `OnAudioFilterRead` or a native audio plugin: not decided; decided in v0.3.
 
 ## Editor UI library (REQ-TOOL-004)
 
@@ -46,7 +46,7 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 - Streamed files need a frame count in their header; WAV and FLAC have one (REQ-CORE-004); revisit with the shipping format (REQ-DATA-005).
 - A parameter's low-pass cutoff jumps once per command instead of gliding (REQ-MUSIC-004); smooth it if sweeps zipper, at the latest with the effects of REQ-CORE-003 in v0.2.
 - In the offline operations file, `bar:` and `beat:` times assume no seek before them (REQ-TOOL-001).
-- The check against rhythema's real song needs `RHYTHEMA_DIR` and is skipped by default (`cargo test --release -- --ignored`).
+- The check against a real song needs `CUEWERK_SONG` (a KDL file whose first cue has sections `intro`, `loop` and `outro` and no params, gains or effects) and is skipped by default (`cargo test --release -- --ignored`).
 
 ## Godot first import (REQ-BIND-001)
 

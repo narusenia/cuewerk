@@ -5,7 +5,7 @@
 
 ## Context
 
-rhythema keeps its beat clock on top of Godot's audio: `AudioStreamSynchronized` for parts, the playback position for beats, and a frame-timed switch to the outro, which can land up to one frame late. `AudioStreamInteractive` would switch exactly but gives no playback position. Rhythma, the Unity version, needs the same behaviour, and the music system should be usable by other games.
+The first game, a rhythm game in Godot, keeps its beat clock on top of Godot's audio: `AudioStreamSynchronized` for parts, the playback position for beats, and a frame-timed switch to the outro, which can land up to one frame late. `AudioStreamInteractive` would switch exactly but gives no playback position. Its Unity version needs the same behaviour, and the music system should be usable by other games.
 
 ## Decision
 

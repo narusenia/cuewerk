@@ -2,7 +2,7 @@
 
 ## Overview
 
-cuewerk is an interactive music middleware for games, written in Rust, in the spirit of CRI ADX but without its friction. It owns the mix and the clock: it plays music and sound effects with sample-accurate transitions, and drives sections, layers, parameters and ambience from text data, so that the same song behaves and sounds the same in Godot and Unity. Its first users are rhythema (a rhythm JRPG in Godot) and Rhythma (its Unity version); it is meant to be usable by other games as well.
+cuewerk is an interactive music middleware for games, written in Rust, in the spirit of CRI ADX but without its friction. It owns the mix and the clock: it plays music and sound effects with sample-accurate transitions, and drives sections, layers, parameters and ambience from text data, so that the same song behaves and sounds the same in Godot and Unity. Its first users are a rhythm game in Godot and its Unity version; it is meant to be usable by other games as well.
 
 - **Sample-accurate music**: sections, layers and stingers switch on exact beats and bars, and the game reads a smooth, latency-compensated song position with timestamped beat events.
 - **Same data, every engine**: one KDL description of a song drives Godot (GDExtension) and Unity (C#), through cuewerk's own buses and effects, so both sound the same.
@@ -19,9 +19,9 @@ Decisions and their reasons are recorded in `docs/adr/`.
 - Interactive music: sections, parts, parameters, stingers, direct calls from code (`REQ-MUSIC`)
 - Ambience: beds, randomized one-shots, state and parameter crossfades, beat-aligned one-shots, simple panning and distance attenuation (`REQ-AMB`)
 - KDL source data, direct loading, hot reload, name checks, shipping build (`REQ-DATA`)
-- Godot GDExtension, Unity C#, replacing rhythema's audio code (`REQ-BIND`)
+- Godot GDExtension, Unity C#, replacing a Godot game's own music code (`REQ-BIND`)
 - Offline render, device play and check commands, editor GUI (`REQ-TOOL`)
-- Platforms: macOS (arm64), Windows (x64), Linux; Android and iOS from the Unity stage (v0.6)
+- Platforms: macOS (arm64), Windows (x64), Linux; Android and iOS from the mobile stage (v0.4)
 - Reference environment for testing: Rust 1.100.1, Godot 4.8 (mise), Unity 6000.7.1f1. Linux is checked by CI build and tests only (GitHub Actions)
 
 ### Out of scope
@@ -61,7 +61,7 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-DATA-005 | Shipping build | Should | Draft |
 | REQ-DATA-006 | Format-preserving saves | Should | Draft |
 | REQ-BIND-001 | Godot GDExtension | Must | Draft |
-| REQ-BIND-002 | Replace rhythema's audio code | Must | Draft |
+| REQ-BIND-002 | Replace a Godot game's own music code | Must | Draft |
 | REQ-BIND-003 | Unity C# | Must | Draft |
 | REQ-BIND-004 | Unity on mobile | Must | Draft |
 | REQ-BIND-005 | Same output in Godot and Unity | Should | Draft |

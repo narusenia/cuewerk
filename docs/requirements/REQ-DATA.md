@@ -16,7 +16,7 @@
 
 ### Acceptance criteria
 
-- [x] `cargo test`: rhythema's `static_skyline_128.song`, rewritten in KDL, loads.
+- [x] `cargo test`: a song with intro, loop, outro and per-state layers, written in KDL, loads.
 - [x] `cargo test`: a broken file yields an error with file, line and reason.
 
 ### Dependencies
@@ -59,7 +59,7 @@
 
 ### Acceptance criteria
 
-- [ ] While rhythema runs, editing and saving a cue's KDL changes what is heard without restarting.
+- [ ] While a game runs, editing and saving a cue's KDL changes what is heard without restarting.
 - [ ] `cargo test`: reloading a broken file keeps the previous content and returns the error.
 
 ### Dependencies

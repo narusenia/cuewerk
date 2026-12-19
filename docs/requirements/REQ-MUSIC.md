@@ -32,7 +32,7 @@
 
 ### Description
 
-- rhythema's intro → loop → outro (ADR-0018 in rhythema) can be written with sections.
+- An intro → loop → outro song, with the outro starting on an allowed bar, can be written with sections.
 
 ### Acceptance criteria
 
@@ -93,7 +93,7 @@
 
 ### Description
 
-- Short phrases layered over the music, aligned to a beat or bar head (what rhythema's `BeatSound` does today).
+- Short phrases layered over the music, aligned to a beat or bar head.
 
 ### Acceptance criteria
 
@@ -117,7 +117,7 @@
 
 ### Acceptance criteria
 
-- [ ] Everything rhythema's `Conductor` does today can be done through these calls (checked by REQ-BIND-002).
+- [ ] Everything the first Godot game's music clock does today can be done through these calls (checked by REQ-BIND-002).
 
 ### Dependencies
 

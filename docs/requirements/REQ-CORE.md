@@ -32,7 +32,7 @@
 
 ### Description
 
-- Returns the mixer time and the heard time (mixer time minus output latency and the player's calibration offset), as rhythema's `mix_time()` and `song_time()` do today.
+- Returns the mixer time and the heard time (mixer time minus output latency and the player's calibration offset).
 - Between audio callbacks, the position is interpolated from the OS monotonic clock so it rises smoothly.
 - Beat, bar, marker and section events reach the game through a lock-free queue, each with the heard time it happens at.
 - The game measures, stores and passes in the calibration offset.
@@ -144,11 +144,11 @@
 
 ### Description
 
-- A function that turns tap times against a click into an offset (median error), like rhythema's `BeatClock.calibration_offset`.
+- A function that turns tap times against a click into an offset (median error).
 
 ### Acceptance criteria
 
-- [x] `cargo test`: gives the same result as rhythema's `calibration_offset` for the same taps.
+- [x] `cargo test`: the upper median of the tap errors, in seconds, for known taps.
 
 ### Dependencies
 

@@ -5,7 +5,7 @@
 
 ## Context
 
-Games need ambience as well as music: rhythema's field has room ambience and plans managed background music in town.
+Games need ambience as well as music: the first game's field has room ambience and plans background music played in town.
 
 ## Decision
 

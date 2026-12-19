@@ -5,7 +5,7 @@
 
 ## Context
 
-rhythema needs an intro, loop and outro, layered parts per battle state, outro boundaries every N bars, beat-aligned one-shots, and field music that changes with room depth.
+The first game needs an intro, loop and outro, layered parts per battle state, outro boundaries every N bars, beat-aligned one-shots, and field music that changes with room depth.
 
 ## Decision
 
@@ -15,4 +15,4 @@ rhythema needs an intro, loop and outro, layered parts per battle state, outro b
 
 ## Consequences
 
-- rhythema's current intro → loop → outro is a special case of sections.
+- That game's current intro → loop → outro is a special case of sections.

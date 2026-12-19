@@ -5,7 +5,7 @@
 
 ## Context
 
-rhythema's `Conductor` is driven from code (`at_bar`, `set_part`, `play_outro`), while its `.song` files already hold per-state layers and outro boundaries. Writing the arrangement in code would mean writing it twice, once per engine.
+The first game's music clock is driven from code (`at_bar`, `set_part`, `play_outro`), while its song files already hold per-state layers and outro boundaries. Writing the arrangement in code would mean writing it twice, once per engine.
 
 ## Decision
 

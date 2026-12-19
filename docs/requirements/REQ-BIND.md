@@ -12,7 +12,7 @@
 
 - In Godot 4.8, cuewerk is a node; GDScript calls `play`, `set_state`, `set_param` and the REQ-MUSIC-006 operations (gdext) (ADR-0004).
 - Beat, bar, marker and section events arrive as signals carrying their heard time.
-- Output is either fed into Godot's mixer or sent straight to the device (selectable from v0.5).
+- Output is either fed into Godot's mixer or sent straight to the device (selectable from v0.4).
 - Builds for macOS, Windows and Linux.
 
 ### Acceptance criteria
@@ -20,13 +20,13 @@
 - [x] A Godot 4.8 test scene plays a cue and receives beat signals.
 - [x] The extension builds for macOS, Windows and Linux (Linux in CI).
 
-- [ ] Direct device output can be chosen from Godot (v0.5).
+- [ ] Direct device output can be chosen from Godot (v0.4).
 
 ### Dependencies
 
 - REQ-CORE-005, REQ-MUSIC-006
 
-## REQ-BIND-002: Replace rhythema's audio code
+## REQ-BIND-002: Replace a Godot game's own music code
 
 | Item | Value |
 |------|-------|
@@ -36,12 +36,12 @@
 
 ### Description
 
-- rhythema's `Conductor`, `BeatClock`, `BeatSound`, `AudioBuses` and `.song` files are replaced by cuewerk.
+- The first Godot game's music clock, beat-timed sounds, bus setup and song files are replaced by cuewerk.
 
 ### Acceptance criteria
 
-- [ ] rhythema's `mise run test` and `mise run sync-test` pass.
-- [ ] The up-to-one-frame delay of the loop-to-outro switch (rhythema ADR-0018) is gone, checked by an offline render or a recording.
+- [ ] The game's own tests, including its audio sync check, pass.
+- [ ] The up-to-one-frame delay of the loop-to-outro switch in the game's current code is gone, checked by an offline render or a recording.
 
 ### Dependencies
 
@@ -63,8 +63,8 @@
 
 ### Acceptance criteria
 
-- [ ] Rhythma plays a cue and receives beat events in the Unity editor.
-- [ ] The package installs into Rhythma through UPM.
+- [ ] A Unity project plays a cue and receives beat events in the editor.
+- [ ] The package installs into a Unity project through UPM.
 
 ### Dependencies
 
@@ -80,11 +80,11 @@
 
 ### Description
 
-- Rhythma built for Android and iOS plays through cuewerk.
+- A Unity game built for Android and iOS plays through cuewerk.
 
 ### Acceptance criteria
 
-- [ ] Rhythma builds and plays on Android and iOS devices.
+- [ ] A Unity game builds and plays on Android and iOS devices.
 - [ ] On an Android device, the output latency through Unity and through direct device output is measured and recorded.
 
 ### Dependencies
