@@ -24,6 +24,9 @@ rm -f "$out/.gitignore"
 # Libraries and the import settings Unity cannot write into an installed package.
 cp -R "$plugins/." "$out/Plugins/"
 cp -R "$root/release/unity-plugins/." "$out/Plugins/"
+# The license files, with metas, at the package root.
+cp "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$out/"
+cp -R "$root/release/unity-root/." "$out/"
 # Every file needs its meta in an installed package; a meta without its file means a library is missing.
 missing=0
 while IFS= read -r meta; do
