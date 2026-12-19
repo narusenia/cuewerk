@@ -264,6 +264,9 @@ namespace Cuewerk
             return result;
         }
 
+        /// <summary>The output latency the clock takes off, in seconds: reported by the device with <see cref="directOutput"/>, else estimated from Unity's DSP buffers.</summary>
+        public double OutputLatency => sys == null ? 0 : NativeMethods.cw_output_latency(sys);
+
         /// <summary>Seconds of audio heard now (output latency and offset taken off).</summary>
         public double HeardTime => sys == null ? 0 : NativeMethods.cw_heard_time(sys);
 
