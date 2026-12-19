@@ -88,7 +88,7 @@
 |------|-------|
 | ID | REQ-AMB-005 |
 | Priority | Should |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -96,7 +96,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: volume follows the distance curve and pan follows the side.
+- [x] `cargo test`: volume follows the distance curve and pan follows the side.
 
 ### Dependencies
 

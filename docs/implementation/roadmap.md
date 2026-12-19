@@ -15,6 +15,7 @@
 
 - Gaps accepted for each stage are listed in [limitations.md](limitations.md).
 - v0.1 is done (2026-12-20). REQ-MUSIC-006 is implemented; its criterion is checked in v0.6 (REQ-BIND-002).
+- v0.4 in progress (2026-12-20): device output, `cuewerk play` and `latency`, device output from Godot and Unity, positional sound, and CI builds of the Unity libraries are done; the Android device check and Windows are left.
 - v0.3 is done (2026-12-20): a Unity 6000.7.1 PlayMode test plays a cue, receives beat events and ducks.
 - v0.2 is done (2026-12-20) except choosing direct device output from Godot, which comes with v0.4.
 - Unity comes before replacing the Godot game's music code (reordered 2026-12-20): Unity is the engine in use from here on.

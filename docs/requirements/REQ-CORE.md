@@ -127,8 +127,8 @@
 
 ### Acceptance criteria
 
-- [ ] On macOS and Windows, `cuewerk play` (REQ-TOOL-002) sounds through the device and shows the output latency.
-- [ ] On Linux, the device backend builds and its tests pass in CI (see limitations).
+- [ ] On macOS and Windows, `cuewerk play` (REQ-TOOL-002) sounds through the device and shows the output latency. (macOS checked; Windows not yet.)
+- [x] On Linux, the device backend builds and its tests pass in CI (see limitations).
 
 ### Dependencies
 

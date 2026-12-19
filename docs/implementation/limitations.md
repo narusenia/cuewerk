@@ -51,7 +51,17 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Unity package (REQ-BIND-003)
 
-- Only the macOS library is built (`mise run unity-plugin`), and built libraries are not in git, so installing the package from a git URL brings no library. Libraries for Windows, Linux, Android and iOS, built by CI, come with v0.4.
+- Built libraries are not in git, so installing the package from a git URL brings no library. `mise run unity-plugin` builds the macOS one; CI builds all of them (macOS, iOS, Android, Linux, Windows) as the `unity-plugins-*` artifacts, to copy into `unity/Plugins`. Whether Unity picks the right Android ABI from those folders is checked on a device.
 - Unity reports no output latency; it is estimated from the DSP buffer size. Measured per device in v0.4.
 - On Android, StreamingAssets are not plain files, so `LoadProject` cannot read them by path yet; decided in v0.4.
 - The PlayMode test runs in a throwaway Unity project made for it; there is no task for it yet.
+
+## Device output and the clock (REQ-CORE-006, REQ-CORE-002)
+
+- Device output and `cuewerk play` are checked on macOS only; Windows is not checked yet.
+- The output latency is what the backend reports (cpal's playback timestamp), not a loopback measurement; measured on an Android device in v0.4.
+- The heard-time clock interpolates from the last render. On macOS it stays within 0.2 ms (rms 0.01 to 0.08 ms) of the OS clock in every path, but with Godot's headless dummy driver, which renders in bursts, it is off by up to 46 ms. If a real driver (e.g. on Android) renders in bursts too, the clock must follow the latest-timed render instead; decided after measuring on Android.
+
+## Positional sound (REQ-AMB-005)
+
+- The position is fixed when a sound starts; moving sources need a voice handle.

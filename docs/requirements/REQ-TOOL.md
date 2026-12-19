@@ -31,12 +31,13 @@
 
 ### Description
 
-- `cuewerk play <cue.kdl>` plays through the device; keys change states and parameters; the current beat, bar and section are shown.
+- `cuewerk play <cue.kdl>` plays through the device; a line typed on stdin (an op, as in an ops file) changes states and parameters; the current beat, bar and section are shown. `--tap SOUND` plays a sound on an empty line; `--buffer` sets the callback size.
+- `cuewerk latency` reports how closely the heard-time clock follows the OS clock.
 - Used for manual checks until the editor exists.
 
 ### Acceptance criteria
 
-- [ ] On macOS and Windows, a key press changes the state on the next allowed boundary, and the display follows the beat.
+- [ ] On macOS and Windows, a key press changes the state on the next allowed boundary, and the display follows the beat. (macOS checked; Windows not yet.)
 
 ### Dependencies
 

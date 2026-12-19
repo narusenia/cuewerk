@@ -31,8 +31,14 @@ cue "battle" bpm=128 meter=4 {
 ```sh
 # ops.txt: "<time> <op>" per line, e.g. "bar:8 state calm", "30 state won"
 cargo run --release -- render battle.kdl --ops ops.txt -o out.wav
+# Play through the device; type an op such as "state calm" and Enter. --tap plays a sound on an empty line.
+cargo run --release -- play battle.kdl --buffer 128 --tap hit
+# How closely the heard-time clock follows real time, and the reported output latency.
+cargo run --release -- latency --buffer 128
 cargo test
 ```
+
+Godot (`device`, `device_buffer`) and Unity (`directOutput`, `bufferFrames`) can play straight to the device instead of through the engine's mixer.
 
 ### Godot
 

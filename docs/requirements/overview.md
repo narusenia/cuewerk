@@ -53,14 +53,14 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-AMB-002 | Randomized one-shots | Must | Draft |
 | REQ-AMB-003 | State and parameter crossfades | Must | Draft |
 | REQ-AMB-004 | Beat-aligned one-shots | Should | Draft |
-| REQ-AMB-005 | Panning and distance attenuation | Should | Draft |
+| REQ-AMB-005 | Panning and distance attenuation | Should | Done |
 | REQ-DATA-001 | KDL format | Must | Done |
 | REQ-DATA-002 | Direct loading without a build | Must | Done |
 | REQ-DATA-003 | Hot reload | Must | Draft |
 | REQ-DATA-004 | Name checks | Must | Draft |
 | REQ-DATA-005 | Shipping build | Should | Draft |
 | REQ-DATA-006 | Format-preserving saves | Should | Draft |
-| REQ-BIND-001 | Godot GDExtension | Must | Draft |
+| REQ-BIND-001 | Godot GDExtension | Must | Done |
 | REQ-BIND-002 | Replace a Godot game's own music code | Must | Draft |
 | REQ-BIND-003 | Unity C# | Must | Done |
 | REQ-BIND-004 | Unity on mobile | Must | Draft |

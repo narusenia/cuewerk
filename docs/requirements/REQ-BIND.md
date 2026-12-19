@@ -6,7 +6,7 @@
 |------|-------|
 | ID | REQ-BIND-001 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -20,7 +20,7 @@
 - [x] A Godot 4.8 test scene plays a cue and receives beat signals.
 - [x] The extension builds for macOS, Windows and Linux (Linux in CI).
 
-- [ ] Direct device output can be chosen from Godot (v0.4).
+- [x] Direct device output can be chosen from Godot (v0.4).
 
 ### Dependencies
 
