@@ -30,8 +30,8 @@ namespace Cuewerk
         public enum OutputMode { Auto, Engine, Device }
 
         /// <summary>Where the sound goes (read in Awake). Engine: through this AudioSource. Device: straight to the OS
-        /// default device. Auto: Device on Android, where Unity's own output is high-latency and renders in bursts
-        /// (measured on a Pixel 6), else Engine.</summary>
+        /// default device. Auto: Device on Windows and Android, where Unity's own output was measured at about 85 ms
+        /// with a clock off by up to 5 ms (Windows) or rendering in bursts (a Pixel 6); Engine elsewhere.</summary>
         public OutputMode output = OutputMode.Auto;
 
         /// <summary>Frames per device callback for device output; 0 picks 192 on Android and the OS default elsewhere.</summary>
@@ -53,7 +53,8 @@ namespace Cuewerk
         void Awake()
         {
             bool android = Application.platform == RuntimePlatform.Android;
-            if (output == OutputMode.Device || (output == OutputMode.Auto && android))
+            bool windows = Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor;
+            if (output == OutputMode.Device || (output == OutputMode.Auto && (android || windows)))
             {
                 // shortcut: 192 frames (4 bursts of 48) suits a Pixel 6; measure other devices' bursts.
                 int frames = bufferFrames > 0 ? bufferFrames : android ? 192 : 0;
