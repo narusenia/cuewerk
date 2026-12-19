@@ -382,6 +382,7 @@ pub fn new(rate: u32) -> (Engine, Controller) {
         players: Vec::with_capacity(32),
         mixer,
         stamp: Arc::clone(&stamp),
+        stereo: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
     };
     let ctl = Controller {
         commands: cmd_tx,
@@ -405,12 +406,39 @@ pub struct Engine {
     #[allow(clippy::vec_box)] // players arrive boxed through the command queue and are not moved again
     players: Vec<Box<Player>>,
     stamp: Arc<Stamp>,
+    /// Stereo scratch for `render_channels`.
+    stereo: Box<[f32]>,
 }
 
 impl Engine {
     /// Frames rendered so far.
     pub fn frame(&self) -> u64 {
         self.frame
+    }
+
+    /// Fills `out` (interleaved, `channels` per frame) with the next frames. cuewerk renders stereo: one channel
+    /// gets the average, channels past the first two get silence. Real-time safe.
+    pub fn render_channels(&mut self, out: &mut [f32], channels: usize) {
+        match channels {
+            0 => return,
+            2 => return self.render(out),
+            _ => {}
+        }
+        let mut stereo = std::mem::take(&mut self.stereo);
+        for chunk in out.chunks_mut(MAX_BLOCK * channels) {
+            let st = &mut stereo[..chunk.len() / channels * 2];
+            self.render(st);
+            for (o, s) in chunk.chunks_exact_mut(channels).zip(st.as_chunks::<2>().0) {
+                if channels == 1 {
+                    o[0] = (s[0] + s[1]) * 0.5;
+                } else {
+                    o[0] = s[0];
+                    o[1] = s[1];
+                    o[2..].fill(0.0);
+                }
+            }
+        }
+        self.stereo = stereo;
     }
 
     /// Fills `out` (interleaved stereo) with the next frames. Real-time safe: no allocation, no locks.

@@ -186,7 +186,8 @@ pub fn render(lib: &Library, project: &Arc<LoadedProject>, cue: &Arc<LoadedCue>,
     Ok(Render { audio, events })
 }
 
-fn apply(ctl: &mut engine::Controller, id: u32, op: &OpKind) -> Result<(), engine::Error> {
+/// Applies one op to player `id` now (its time is the caller's business).
+pub fn apply(ctl: &mut engine::Controller, id: u32, op: &OpKind) -> Result<(), engine::Error> {
     match op {
         OpKind::State(s) => ctl.set_state(id, s),
         OpKind::Param(p, v) => ctl.set_param(id, p, *v),

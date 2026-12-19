@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use cuewerk::Timing;
 use cuewerk::clip::{Library, Worker};
-use cuewerk::engine::{self, Controller, Engine, Event, EventKind, LoadedCue, LoadedProject, MAX_BLOCK};
+use cuewerk::engine::{self, Controller, Engine, Event, EventKind, LoadedCue, LoadedProject};
 
 pub struct CwSystem {
     ctl: Controller,
@@ -24,7 +24,6 @@ pub struct CwSystem {
 
 pub struct CwEngine {
     engine: Engine,
-    stereo: Vec<f32>,
 }
 
 /// Event kinds in `CwEvent::kind`.
@@ -114,7 +113,7 @@ pub extern "C" fn cw_new(rate: u32) -> *mut CwSystem {
         ctl,
         lib,
         _worker: Some(worker),
-        engine: Some(Box::new(CwEngine { engine, stereo: vec![0.0; MAX_BLOCK * 2] })),
+        engine: Some(Box::new(CwEngine { engine })),
         project: None,
         cues: vec![],
         error: String::new(),
@@ -162,26 +161,9 @@ pub unsafe extern "C" fn cw_render(engine: *mut CwEngine, out: *mut f32, frames:
     }
     // SAFETY: see the function's contract.
     let e = unsafe { &mut *engine };
-    let ch = channels as usize;
-    let out = unsafe { std::slice::from_raw_parts_mut(out, frames as usize * ch) };
-    if ch == 2 {
-        e.engine.render(out);
-        return;
-    }
-    for chunk in out.chunks_mut(MAX_BLOCK * ch) {
-        let n = chunk.len() / ch;
-        let st = &mut e.stereo[..n * 2];
-        e.engine.render(st);
-        for (o, s) in chunk.chunks_exact_mut(ch).zip(st.as_chunks::<2>().0) {
-            if ch == 1 {
-                o[0] = (s[0] + s[1]) * 0.5;
-            } else {
-                o[0] = s[0];
-                o[1] = s[1];
-                o[2..].fill(0.0);
-            }
-        }
-    }
+    // SAFETY: the caller passes `frames * channels` writable floats.
+    let out = unsafe { std::slice::from_raw_parts_mut(out, frames as usize * channels as usize) };
+    e.engine.render_channels(out, channels as usize);
 }
 
 /// Copies the last error message into `buf` (UTF-8, not terminated) and returns its full length in bytes.
