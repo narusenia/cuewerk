@@ -1,0 +1,10 @@
+[tools]
+rust = "1.100.1"
+
+[tasks.test]
+description = "Run the tests"
+run = "cargo test"
+
+[tasks.render]
+description = "Render a cue offline to a WAV: mise run render -- <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] -o out.wav (REQ-TOOL-001)"
+run = "cargo run --release --"
