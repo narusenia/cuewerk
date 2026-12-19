@@ -50,7 +50,7 @@ fn packs_play_like_the_folder() {
     let src = render(&d.join("p.kdl"), None).unwrap();
 
     // FLAC (24-bit) is the same audio within its rounding, and the same events.
-    let flac = d.join("f.cwpack");
+    let flac = d.join("f.cwp");
     pack::write(&d.join("p.kdl"), &flac, &Options { codec: Codec::Flac, quality: 0.0, cipher: Cipher::None, key: None }).unwrap();
     let f = render(&flac, None).unwrap();
     assert_eq!(f.audio.len(), src.audio.len());
@@ -58,7 +58,7 @@ fn packs_play_like_the_folder() {
     assert_eq!(f.events, src.events);
 
     // Vorbis keeps every length and event; the sound is close.
-    let vorbis = d.join("v.cwpack");
+    let vorbis = d.join("v.cwp");
     let opts = Options { codec: Codec::Vorbis, quality: 0.6, cipher: Cipher::Light, key: None };
     let (_, size) = pack::write(&d.join("p.kdl"), &vorbis, &opts).unwrap();
     let v = render(&vorbis, None).unwrap();
@@ -78,7 +78,7 @@ fn keyed_packs_need_their_key() {
     let d = dir.path();
     project(d);
     let key = [7u8; 32];
-    let out = d.join("k.cwpack");
+    let out = d.join("k.cwp");
     pack::write(&d.join("p.kdl"), &out, &Options { codec: Codec::Flac, quality: 0.0, cipher: Cipher::Key, key: Some(key) }).unwrap();
     assert!(render(&out, None).err().unwrap().contains("set the pack key"));
     assert!(render(&out, Some([8u8; 32])).err().unwrap().contains("wrong pack key"));

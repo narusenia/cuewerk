@@ -235,7 +235,7 @@ impl Cuewerk {
         true
     }
 
-    /// Loads a project file (KDL, or a `.cwpack` from `cuewerk pack`) and switches the buses and sounds to it.
+    /// Loads a project file (KDL, or a `.cwp` from `cuewerk pack`) and switches the buses and sounds to it.
     /// Returns "" or the error.
     #[func]
     fn load_project(&mut self, path: GString) -> GString {

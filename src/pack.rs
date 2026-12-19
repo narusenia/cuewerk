@@ -1,6 +1,6 @@
 //! cwpack (REQ-DATA-005, ADR-0016): one release file holding a project's KDL text and every sound file it names,
 //! encoded as Ogg Vorbis or FLAC, optionally encrypted with AES-256-CTR. Files inside are addressed as if the
-//! pack were the KDL file's folder: `music.cwpack/loop.wav` is the entry the KDL calls `loop.wav`.
+//! pack were the KDL file's folder: `music.cwp/loop.wav` is the entry the KDL calls `loop.wav`.
 //!
 //! Layout: a 32-byte header (`CWPK`, version, cipher, nonce), then the index, then the entries. The index and
 //! entries are encrypted at their byte offsets, so any range decrypts on its own and streaming can seek.
@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use aes::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
 
-pub const EXTENSION: &str = "cwpack";
+pub const EXTENSION: &str = "cwp";
 /// The entry holding the KDL text.
 pub const PROJECT: &str = "project.kdl";
 const MAGIC: &[u8; 4] = b"CWPK";

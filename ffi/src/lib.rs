@@ -240,7 +240,7 @@ pub unsafe extern "C" fn cw_set_pack_key(sys: *mut CwSystem, key: *const u8) {
     s.lib.set_pack_key(key);
 }
 
-/// Loads a project file (KDL, or a `.cwpack`) and switches the buses and sounds to it.
+/// Loads a project file (KDL, or a `.cwp`) and switches the buses and sounds to it.
 ///
 /// # Safety
 /// `sys` from `cw_new`; `path` points to `len` bytes.

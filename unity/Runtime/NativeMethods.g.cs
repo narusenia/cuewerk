@@ -100,7 +100,7 @@ namespace Cuewerk
         internal static extern void cw_set_pack_key(CwSystem* sys, byte* key);
 
         /// <summary>
-        ///  Loads a project file (KDL, or a `.cwpack`) and switches the buses and sounds to it.
+        ///  Loads a project file (KDL, or a `.cwp`) and switches the buses and sounds to it.
         ///
         ///  # Safety
         ///  `sys` from `cw_new`; `path` points to `len` bytes.

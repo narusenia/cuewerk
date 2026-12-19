@@ -173,7 +173,7 @@ namespace Cuewerk
             fixed (byte* p = key) NativeMethods.cw_set_pack_key(sys, key == null ? null : p);
         }
 
-        /// <summary>Loads a project file (KDL, or a .cwpack from <c>cuewerk pack</c>) by absolute path and switches
+        /// <summary>Loads a project file (KDL, or a .cwp from <c>cuewerk pack</c>) by absolute path and switches
         /// the buses and sounds to it.</summary>
         public bool LoadProject(string path)
         {

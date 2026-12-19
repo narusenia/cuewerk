@@ -99,7 +99,7 @@
 
 ### Description
 
-- For release only, data and sounds are packed into one `.cwpack` file: Ogg Vorbis or FLAC, with optional encryption (ADR-0016).
+- For release only, data and sounds are packed into one `.cwp` file: Ogg Vorbis or FLAC, with optional encryption (ADR-0016).
 
 ### Acceptance criteria
 

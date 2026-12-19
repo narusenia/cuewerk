@@ -1,7 +1,7 @@
 //! `cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav` (REQ-TOOL-001)
 //! `cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]` (REQ-TOOL-002)
 //! `cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]`: how closely the heard-time clock follows real time.
-//! `cuewerk pack <file.kdl> -o OUT.cwpack [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]`
+//! `cuewerk pack <file.kdl> -o OUT.cwp [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]`
 //! (REQ-DATA-005): the release file. A key file holds 32 bytes, raw or as 64 hex digits.
 
 use std::io::Write;
@@ -18,7 +18,7 @@ use cuewerk::{EventKind, engine, offline};
 const USAGE: &str = "usage: cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav
        cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]
        cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]
-       cuewerk pack <file.kdl> -o OUT.cwpack [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]";
+       cuewerk pack <file.kdl> -o OUT.cwp [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
