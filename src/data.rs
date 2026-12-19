@@ -331,7 +331,8 @@ pub fn parse(src: &str, path: &Path) -> Result<Project, LoadError> {
         let d = e.diagnostics.first();
         LoadError {
             file: path.to_path_buf(),
-            line: d.map_or(0, |d| p.line_at(d.span.offset())),
+            // kdl's span can start at the top of the document; its end is where the parser stopped.
+            line: d.map_or(0, |d| p.line_at(d.span.offset() + d.span.len().saturating_sub(1))),
             message: d
                 .and_then(|d| d.message.clone().or(d.label.clone()))
                 .unwrap_or_else(|| "invalid KDL".into()),
@@ -847,6 +848,9 @@ cue "skyline" bpm=128 meter=4 key="A" title="Skyline" {
         assert_eq!(e.to_string(), "a.kdl:3: unknown section \"nope\"");
         let e = parse("cuewerk 1\ncue \"a\" bpm=120 {\n  section \"x\" {\n", Path::new("b.kdl")).unwrap_err();
         assert_eq!((e.file.as_path(), e.line > 0), (Path::new("b.kdl"), true));
+        // A KDL syntax error names its own line, not the first.
+        let e = parse("cuewerk 1\ncue \"a\" bpm=120 nope= {\n}\n", Path::new("c.kdl")).unwrap_err();
+        assert_eq!(e.line, 2, "{e}");
     }
 
     #[test]
