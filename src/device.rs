@@ -131,8 +131,8 @@ impl Device {
                 },
                 None,
             )
-            .map_err(|e| e.to_string())?;
-        stream.play().map_err(|e| e.to_string())?;
+            .map_err(|e| shared_error(e.to_string(), &exclusive_error))?;
+        stream.play().map_err(|e| shared_error(e.to_string(), &exclusive_error))?;
         Ok(Output { _stream: Backend::Cpal(stream), exclusive_error, latency, frames, failed, realtime_denied })
     }
 }
@@ -170,5 +170,14 @@ impl Output {
     /// True once the backend reported an error (e.g. the device went away).
     pub fn failed(&self) -> bool {
         self.failed.load(Ordering::Relaxed)
+    }
+}
+
+/// A shared-mode failure, with why exclusive mode was refused first: usually another application holds the
+/// device in exclusive mode, which keeps everyone else out.
+fn shared_error(e: String, exclusive: &Option<String>) -> String {
+    match exclusive {
+        Some(why) => format!("{e} (exclusive mode was refused first: {why})"),
+        None => e,
     }
 }

@@ -129,8 +129,21 @@ fn format(rate: u32, channels: u16, mask: u32, bits: u16, valid: u16, sub: GUID)
     }
 }
 
+/// A readable reason: WASAPI's own codes have no system message.
+fn why(e: windows::core::Error) -> String {
+    match e.code() {
+        AUDCLNT_E_DEVICE_IN_USE => "another application holds the device in exclusive mode".into(),
+        AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED => "exclusive mode is turned off in the device's Windows settings".into(),
+        AUDCLNT_E_UNSUPPORTED_FORMAT => "the device takes no such format in exclusive mode".into(),
+        c => match e.message() {
+            m if m.is_empty() => format!("WASAPI error {:#010x}", c.0 as u32),
+            m => m,
+        },
+    }
+}
+
 unsafe fn open(rate: u32, want_frames: u32) -> Result<Open, String> {
-    let e = |e: windows::core::Error| e.message();
+    let e = why;
     // SAFETY: plain WASAPI setup on a COM-initialized thread; the mix format is freed after use.
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(e)?;
