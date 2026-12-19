@@ -20,7 +20,7 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Shipping format (REQ-DATA-005)
 
-- The release packing and compression format is not decided; decided before a demo ships.
+- Decided in ADR-0016 (cwpack).
 
 
 ## Editor UI library (REQ-TOOL-004)

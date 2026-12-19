@@ -99,11 +99,12 @@
 
 ### Description
 
-- For release only, data and sounds are packed and compressed. Format and compression are TBD (ADR-0010).
+- For release only, data and sounds are packed into one `.cwpack` file: Ogg Vorbis or FLAC, with optional encryption (ADR-0016).
 
 ### Acceptance criteria
 
-- [ ] A packed build plays the same cues as the source folder.
+- [ ] A packed build plays the same cues as the source folder: FLAC packs render the same audio; Vorbis packs keep the same length and events.
+- [ ] A pack encrypted with a key does not load without it, and loads with it.
 
 ### Dependencies
 
