@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-cuewerk = { path = ".." }
+cuewerk = { path = "..", default-features = false, features = ["device"] }
 
 [build-dependencies]
 csbindgen = "1.9.8"

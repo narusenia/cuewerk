@@ -24,23 +24,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 /// The KDL file and every sound file it names, with their modification times now.
 fn watched(path: &Path, project: &Project) -> Vec<(PathBuf, Option<SystemTime>)> {
-    let mut files = vec![path.to_path_buf()];
-    files.extend(project.sounds.iter().map(|s| s.file.clone()));
-    for c in &project.cues {
-        files.extend(
-            c.sections
-                .iter()
-                .flat_map(|s| s.files.iter().map(|f| f.file.clone())),
-        );
-        files.extend(c.stingers.iter().map(|s| s.file.clone()));
-    }
-    files.sort();
-    files.dedup();
-    files
-        .into_iter()
-        .map(|f| (modified(&f), f))
-        .map(|(t, f)| (f, t))
-        .collect()
+    std::iter::once(path.to_path_buf()).chain(project.files()).map(|f| (modified(&f), f)).map(|(t, f)| (f, t)).collect()
 }
 
 impl HotReload {

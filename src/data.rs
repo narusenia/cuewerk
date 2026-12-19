@@ -108,6 +108,18 @@ pub struct Project {
 }
 
 impl Project {
+    /// Every sound file the project names, sorted, each once.
+    pub fn files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = self.sounds.iter().map(|s| s.file.clone()).collect();
+        for c in &self.cues {
+            files.extend(c.sections.iter().flat_map(|s| s.files.iter().map(|f| f.file.clone())));
+            files.extend(c.stingers.iter().map(|s| s.file.clone()));
+        }
+        files.sort();
+        files.dedup();
+        files
+    }
+
     pub fn bus(&self, name: &str) -> Option<usize> {
         self.buses.iter().position(|b| b.name == name)
     }

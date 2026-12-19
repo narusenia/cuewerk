@@ -120,7 +120,16 @@ impl LoadedProject {
 }
 
 pub fn load_project(lib: &Library, path: &Path) -> Result<Arc<LoadedProject>, LoadError> {
-    let def = data::read_file(path)?;
+    let def = if path.extension().is_some_and(|e| e == crate::pack::EXTENSION) {
+        // A pack reads like the KDL file's folder: its files resolve to paths under the pack (ADR-0016).
+        let err = |message: String| LoadError { file: path.to_path_buf(), line: 0, message };
+        let pack = lib.mount(path).map_err(err)?;
+        let kdl = path.join(crate::pack::PROJECT);
+        let src = crate::pack::Pack::read(&pack, &kdl).map_err(err)?;
+        data::parse(&String::from_utf8(src).map_err(|e| err(e.to_string()))?, &kdl)?
+    } else {
+        data::read_file(path)?
+    };
     let cues = def.cues.iter().map(|c| load(lib, c, path)).collect::<Result<_, _>>()?;
     let mut sounds = vec![];
     for s in &def.sounds {

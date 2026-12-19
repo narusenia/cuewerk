@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 crate-type = ["cdylib"]
 
 [dependencies]
-cuewerk = { path = ".." }
+cuewerk = { path = "..", default-features = false, features = ["device"] }
 godot = { version = "0.5.6", features = ["experimental-threads"] }
 # RawPtr (for AudioStreamPlayback::mix) is not re-exported by `godot`; keep this at the same version.
 godot-core = "=0.5.6"

@@ -1,6 +1,8 @@
 //! `cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav` (REQ-TOOL-001)
 //! `cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]` (REQ-TOOL-002)
 //! `cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]`: how closely the heard-time clock follows real time.
+//! `cuewerk pack <file.kdl> -o OUT.cwpack [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]`
+//! (REQ-DATA-005): the release file. A key file holds 32 bytes, raw or as 64 hex digits.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -15,7 +17,8 @@ use cuewerk::{EventKind, engine, offline};
 
 const USAGE: &str = "usage: cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav
        cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]
-       cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]";
+       cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]
+       cuewerk pack <file.kdl> -o OUT.cwpack [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -33,6 +36,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         Some("render") => {}
         Some("play") => return play(it.collect()),
         Some("latency") => return latency(it.collect()),
+        Some("pack") => return pack(it.collect()),
         _ => return Err(USAGE.into()),
     }
     let (mut file, mut cue, mut ops, mut out) = (None, None, None, None);
@@ -181,6 +185,52 @@ fn play(args: Vec<String>) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn pack(args: Vec<String>) -> Result<(), String> {
+    use cuewerk::pack::{Cipher, Codec, Options};
+    let mut opts = Options { codec: Codec::Vorbis, quality: 0.6, cipher: Cipher::None, key: None };
+    let (mut file, mut out, mut key_file) = (None, None, None);
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "-o" => out = Some(PathBuf::from(val()?)),
+            "--codec" => {
+                opts.codec = match val()?.as_str() {
+                    "vorbis" => Codec::Vorbis,
+                    "flac" => Codec::Flac,
+                    v => return Err(format!("unknown codec {v}")),
+                }
+            }
+            "--quality" => opts.quality = val()?.parse().ok().filter(|q| (-0.2..=1.0).contains(q)).ok_or("--quality is -0.2 to 1")?,
+            "--encrypt" => opts.cipher = Cipher::parse(&val()?).ok_or("--encrypt is none, light or key")?,
+            "--key-file" => key_file = Some(PathBuf::from(val()?)),
+            _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),
+            _ => return Err(format!("unknown argument {a}\n{USAGE}")),
+        }
+    }
+    let (Some(file), Some(out)) = (file, out) else { return Err(USAGE.into()) };
+    if let Some(k) = key_file {
+        opts.key = Some(read_key(&k)?);
+    }
+    if opts.cipher == Cipher::Key && opts.key.is_none() {
+        return Err("--encrypt key needs --key-file".into());
+    }
+    let (bytes_in, bytes_out) = cuewerk::pack::write(&file, &out, &opts)?;
+    println!("{}: {:.2} MB from {:.2} MB", out.display(), bytes_out as f64 / 1e6, bytes_in as f64 / 1e6);
+    Ok(())
+}
+
+/// 32 bytes, raw or as 64 hex digits.
+fn read_key(path: &std::path::Path) -> Result<[u8; 32], String> {
+    let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Ok(k) = <[u8; 32]>::try_from(b.as_slice()) {
+        return Ok(k);
+    }
+    let hex = std::str::from_utf8(&b).map(str::trim).unwrap_or("");
+    let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect();
+    bytes.and_then(|v| v.try_into().ok()).ok_or_else(|| format!("{}: a key is 32 bytes, raw or as 64 hex digits", path.display()))
 }
 
 /// Plays silence for a while and compares the heard-time clock with the OS clock: the spread is the error a

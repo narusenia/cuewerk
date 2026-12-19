@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
+use crate::pack::Pack;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
@@ -67,6 +68,7 @@ pub struct StreamClip {
     need: AtomicU64,
     underruns: AtomicU64,
     decoder: Mutex<Option<SeqDecoder>>,
+    pack: Option<Arc<Pack>>,
 }
 
 struct Slot {
@@ -143,7 +145,7 @@ impl StreamClip {
                 continue;
             }
             if guard.is_none() {
-                match SeqDecoder::open(&self.path) {
+                match SeqDecoder::open(&self.path, self.pack.clone()) {
                     Ok(d) => *guard = Some(d),
                     Err(_) => return, // the file vanished or broke since it was loaded: keep underrunning
                 }
@@ -168,6 +170,9 @@ pub struct Library {
     pub head_secs: f64,
     streams: Mutex<Vec<Weak<StreamClip>>>,
     stop: Arc<AtomicBool>,
+    /// Open cwpacks; files under a pack's path are read from it (ADR-0016).
+    packs: Mutex<Vec<Arc<Pack>>>,
+    pack_key: Mutex<Option<[u8; 32]>>,
 }
 
 impl Library {
@@ -178,6 +183,8 @@ impl Library {
             head_secs: 1.0,
             streams: Mutex::new(vec![]),
             stop: Arc::new(AtomicBool::new(false)),
+            packs: Mutex::new(vec![]),
+            pack_key: Mutex::new(None),
         }
     }
 
@@ -185,9 +192,29 @@ impl Library {
         self.rate
     }
 
-    /// Opens a WAV or FLAC file. A file at another sample rate is resampled once, here, and kept in memory.
+    /// The key for packs encrypted with `Cipher::Key`.
+    pub fn set_pack_key(&self, key: Option<[u8; 32]>) {
+        *self.pack_key.lock().unwrap() = key;
+    }
+
+    /// Opens (or opens again, after it changed) the pack at `path`, so that files under it read from it.
+    pub fn mount(&self, path: &Path) -> Result<Arc<Pack>, String> {
+        let pack = Arc::new(Pack::open(path, *self.pack_key.lock().unwrap())?);
+        let mut packs = self.packs.lock().unwrap();
+        packs.retain(|p| p.path() != path);
+        packs.push(Arc::clone(&pack));
+        Ok(pack)
+    }
+
+    fn pack_for(&self, path: &Path) -> Option<Arc<Pack>> {
+        self.packs.lock().unwrap().iter().find(|p| path.starts_with(p.path())).cloned()
+    }
+
+    /// Opens a WAV, FLAC or Ogg Vorbis file, or one in a mounted pack. A file at another sample rate is
+    /// resampled once, here, and kept in memory.
     pub fn open(&self, path: &Path) -> Result<Clip, String> {
-        let mut dec = SeqDecoder::open(path)?;
+        let pack = self.pack_for(path);
+        let mut dec = SeqDecoder::open(path, pack.clone())?;
         let long = dec.frames.is_some_and(|f| f as f64 > self.stream_over_secs * dec.rate as f64);
         if dec.rate != self.rate || !long {
             let mut data = dec.read_all();
@@ -214,6 +241,7 @@ impl Library {
             need: AtomicU64::new(EMPTY),
             underruns: AtomicU64::new(0),
             decoder: Mutex::new(Some(dec)),
+            pack,
         });
         self.streams.lock().unwrap().push(Arc::downgrade(&clip));
         Ok(Clip::Stream(clip))
@@ -270,9 +298,16 @@ fn resample(data: &[f32], from: u32, to: u32) -> Result<Vec<f32>, String> {
     Ok(r.process_all(&input, frames, None).map_err(|e| e.to_string())?.take_data())
 }
 
+/// Decodes a whole file into stereo frames at its own rate (for packing).
+pub(crate) fn decode_file(path: &Path) -> Result<(u32, Vec<f32>), String> {
+    let mut d = SeqDecoder::open(path, None)?;
+    Ok((d.rate, d.read_all()))
+}
+
 /// Decodes a file front to back into stereo frames.
 struct SeqDecoder {
     path: PathBuf,
+    pack: Option<Arc<Pack>>,
     format: Box<dyn FormatReader>,
     decoder: Box<dyn AudioDecoder>,
     track: u32,
@@ -285,14 +320,20 @@ struct SeqDecoder {
 }
 
 impl SeqDecoder {
-    fn open(path: &Path) -> Result<SeqDecoder, String> {
+    fn open(path: &Path, pack: Option<Arc<Pack>>) -> Result<SeqDecoder, String> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-        let file = File::open(path).map_err(|e| err(&e))?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(ext);
-        }
+        let source: Box<dyn symphonia::core::io::MediaSource> = match &pack {
+            // Packed files keep their source names but not their formats: probe the content.
+            Some(p) => Box::new(Pack::reader(p, path)?),
+            None => {
+                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                    hint.with_extension(ext);
+                }
+                Box::new(File::open(path).map_err(|e| err(&e))?)
+            }
+        };
+        let mss = MediaSourceStream::new(source, Default::default());
         let format = symphonia::default::get_probe()
             .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
             .map_err(|e| err(&e))?;
@@ -304,6 +345,7 @@ impl SeqDecoder {
             .map_err(|e| err(&e))?;
         Ok(SeqDecoder {
             path: path.to_path_buf(),
+            pack,
             track: track.id,
             frames: track.num_frames,
             rate,
@@ -330,6 +372,7 @@ impl SeqDecoder {
                     let ch = buf.spec().channels().count();
                     self.scratch.resize(buf.samples_interleaved(), 0.0);
                     buf.copy_to_slice_interleaved(&mut self.scratch);
+                    // The decoder has already dropped the encoder delay and padding (Vorbis): lengths stay exact.
                     for f in self.scratch.chunks_exact(ch.max(1)) {
                         let (l, r) = if ch >= 2 { (f[0], f[1]) } else { (f[0], f[0]) };
                         self.pending.extend_from_slice(&[l, r]);
@@ -345,7 +388,7 @@ impl SeqDecoder {
     /// Fills `out` with frames from `start` on, silence past the end. Reopens the file to go backwards.
     fn read(&mut self, start: u64, out: &mut [f32]) {
         if start < self.pos
-            && let Ok(d) = SeqDecoder::open(&self.path)
+            && let Ok(d) = SeqDecoder::open(&self.path, self.pack.clone())
         {
             *self = d;
         }
