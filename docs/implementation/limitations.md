@@ -16,7 +16,7 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Engine parity (REQ-BIND-005)
 
-- Floating-point differences between builds may keep Godot and Unity from matching sample for sample; checked in v0.3, where a tolerance is set if needed.
+- Both bindings call the same Rust engine and match sample for sample in one build. Builds for different targets (e.g. a phone) may differ by floating-point rounding; not checked.
 
 ## Shipping format (REQ-DATA-005)
 
@@ -48,3 +48,10 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 ## Godot first import (REQ-BIND-001)
 
 - With gdext 0.5.6, Godot 4.7 and 4.8 crash on exit from the first headless import of a project without `.godot/` whenever the extension registers any class (checked with a single empty class). Later imports and play are fine; `mise run godot-test` retries the import. Fixed upstream in gdext or Godot; nothing to change in cuewerk.
+
+## Unity package (REQ-BIND-003)
+
+- Only the macOS library is built (`mise run unity-plugin`), and built libraries are not in git, so installing the package from a git URL brings no library. Libraries for Windows, Linux, Android and iOS, built by CI, come with v0.4.
+- Unity reports no output latency; it is estimated from the DSP buffer size. Measured per device in v0.4.
+- On Android, StreamingAssets are not plain files, so `LoadProject` cannot read them by path yet; decided in v0.4.
+- The PlayMode test runs in a throwaway Unity project made for it; there is no task for it yet.

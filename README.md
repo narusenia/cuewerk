@@ -9,7 +9,7 @@ cuewerk owns the mix and the clock. It plays music and sound effects with sample
 - **No build step in development**: the runtime reads KDL and WAV/FLAC directly and reloads them while the game runs.
 - **Living ambience**: looping beds, randomized one-shots and state- or parameter-driven crossfades, optionally on the music's beat.
 
-Status: v0.2, the Rust core with buses and effects, offline rendering, and a Godot extension. Unity comes in v0.6. See [docs/requirements/overview.md](docs/requirements/overview.md) and [docs/implementation/roadmap.md](docs/implementation/roadmap.md).
+Status: v0.3, the Rust core with buses and effects, offline rendering, a Godot extension and a Unity package. Direct device output and mobile come next. See [docs/requirements/overview.md](docs/requirements/overview.md) and [docs/implementation/roadmap.md](docs/implementation/roadmap.md).
 
 ## Try it
 
@@ -49,6 +49,24 @@ cw.set_state(id, "calm")
 ```
 
 `mise run godot-test` runs a headless check of the binding in [godot/demo](godot/demo).
+
+### Unity
+
+Build the native library with `mise run unity-plugin` (macOS for now), then add the package to `Packages/manifest.json`:
+
+```json
+"com.cuewerk.cuewerk": "file:/path/to/cuewerk/unity"
+```
+
+Put a `CuewerkAudio` component on a GameObject with an AudioSource:
+
+```csharp
+var cw = GetComponent<Cuewerk.CuewerkAudio>();
+cw.LoadProject(Path.Combine(Application.streamingAssetsPath, "music/battle.kdl"));
+int id = cw.Play("battle");
+cw.OnBeat += (player, beat, time) => Debug.Log(beat);
+cw.SetState(id, "calm");
+```
 
 The full format is described at the top of [src/data.rs](src/data.rs), and the operations file at the top of [src/offline.rs](src/offline.rs).
 

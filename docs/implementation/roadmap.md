@@ -15,6 +15,7 @@
 
 - Gaps accepted for each stage are listed in [limitations.md](limitations.md).
 - v0.1 is done (2026-12-20). REQ-MUSIC-006 is implemented; its criterion is checked in v0.6 (REQ-BIND-002).
+- v0.3 is done (2026-12-20): a Unity 6000.7.1 PlayMode test plays a cue, receives beat events and ducks.
 - v0.2 is done (2026-12-20) except choosing direct device output from Godot, which comes with v0.4.
 - Unity comes before replacing the Godot game's music code (reordered 2026-12-20): Unity is the engine in use from here on.
 - v0.6 and the field ambience in v0.5 include work in the game repositories.

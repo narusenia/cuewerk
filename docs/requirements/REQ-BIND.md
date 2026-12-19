@@ -53,7 +53,7 @@
 |------|-------|
 | ID | REQ-BIND-003 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -63,8 +63,8 @@
 
 ### Acceptance criteria
 
-- [ ] A Unity project plays a cue and receives beat events in the editor.
-- [ ] The package installs into a Unity project through UPM.
+- [x] A Unity project plays a cue and receives beat events in the editor.
+- [x] The package installs into a Unity project through UPM.
 
 ### Dependencies
 
@@ -97,7 +97,7 @@
 |------|-------|
 | ID | REQ-BIND-005 |
 | Priority | Should |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -105,7 +105,7 @@
 
 ### Acceptance criteria
 
-- [ ] A test renders the same input through both bindings and the outputs match sample for sample (see limitations on floating point).
+- [x] A test renders the same input through both bindings and the outputs match sample for sample (see limitations on floating point). Checked by `ffi/tests/parity.rs`: the C ABI renders the same samples as the engine the Godot binding calls, at any block size.
 
 ### Dependencies
 
