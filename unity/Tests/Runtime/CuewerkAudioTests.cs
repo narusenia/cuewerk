@@ -24,7 +24,7 @@ cue ""loop"" bpm=120 bus=""Music"" {
 ";
 
         [UnityTest]
-        public IEnumerator PlaysBeatsAndDucks([Values(false, true)] bool directOutput)
+        public IEnumerator PlaysBeatsAndDucks([Values("AudioSource", "device", "exclusive")] string mode)
         {
             string dir = Path.Combine(Application.temporaryCachePath, "cuewerk_test");
             Directory.CreateDirectory(dir);
@@ -37,7 +37,8 @@ cue ""loop"" bpm=120 bus=""Music"" {
             go.SetActive(false); // so Awake runs after directOutput is set
             go.AddComponent<AudioSource>();
             var cw = go.AddComponent<CuewerkAudio>();
-            cw.output = directOutput ? CuewerkAudio.OutputMode.Device : CuewerkAudio.OutputMode.Engine;
+            cw.output = mode == "AudioSource" ? CuewerkAudio.OutputMode.Engine : CuewerkAudio.OutputMode.Device;
+            cw.exclusiveMode = mode == "exclusive"; // falls back to shared outside Windows
             go.SetActive(true);
             var beats = new List<long>();
             var sections = new List<string>();
@@ -66,8 +67,8 @@ cue ""loop"" bpm=120 bus=""Music"" {
             yield return new WaitForSecondsRealtime(3.5f);
             UnityEngine.Object.Destroy(go);
 
-            Debug.Log($"cuewerk ({(directOutput ? "device" : "AudioSource")}): clock error {Spread(reads)} over {reads.Count} frames");
-            Debug.Log($"cuewerk ({(directOutput ? "device" : "AudioSource")}): beats [{string.Join(", ", beats)}], Music {before:F3} then {during:F3}, scheduled {scheduled}, sections [{string.Join(", ", sections)}]");
+            Debug.Log($"cuewerk ({mode}): clock error {Spread(reads)} over {reads.Count} frames");
+            Debug.Log($"cuewerk ({mode}): output latency {cw.OutputLatency * 1000:F1} ms, beats [{string.Join(", ", beats)}], Music {before:F3} then {during:F3}, scheduled {scheduled}, sections [{string.Join(", ", sections)}]");
             Assert.GreaterOrEqual(beats.Count, 8);
             Assert.AreEqual(Enumerable.Range(0, beats.Count).Select(i => (long)i), beats);
             Assert.Greater(before, 0.05f);
