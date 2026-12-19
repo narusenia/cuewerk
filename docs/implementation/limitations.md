@@ -20,7 +20,8 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Shipping format (REQ-DATA-005)
 
-- Decided in ADR-0016 (cwpack).
+- `.cwp` packs (ADR-0016) have no integrity check: a damaged pack fails to load or decodes noise.
+- `key` encryption only raises the effort: the key is inside the game.
 
 
 ## Editor UI library (REQ-TOOL-004)
@@ -51,7 +52,9 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Unity package (REQ-BIND-003)
 
-- Built libraries are not in git, so installing the package from a git URL brings no library. `mise run unity-plugin` builds the macOS one; CI builds all of them (macOS, iOS, Android, Linux, Windows) as the `unity-plugins-*` artifacts, to copy into `unity/Plugins`. On Android the library must be marked for the ARM64 CPU in its import settings (checked on a Pixel 6).
+- Built libraries are not in git: install a release (`...cuewerk.git#upm/vX.Y.Z`, ADR-0017), which has every library and its import settings. Working on the package itself, `mise run unity-plugin` builds the macOS library into `unity/Plugins`.
+- The release job (upm branch, tag, GitHub Release) has not run yet; the package it assembles was checked by installing it as a tarball.
+- The installed package has no LICENSE file; `package.json` names the license.
 - Unity reports no output latency; it is estimated from the DSP buffer size. Measured per device in v0.4.
 - On Android, StreamingAssets are not plain files, so `LoadProject` cannot read them by path yet. To be decided with the release pack format: reading from the APK through the AssetManager behind a pluggable file source, without copying.
 - The PlayMode test runs in a throwaway Unity project made for it; there is no task for it yet.

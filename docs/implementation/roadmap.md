@@ -9,7 +9,7 @@
 | v0.5 Development loop and ambience | REQ-DATA-003, 004; REQ-TOOL-003; REQ-AMB-001–004 | Saving KDL while a game runs changes what is heard; `cuewerk check` and constant generation work; a game's field ambience plays through cuewerk |
 | v0.6 Replace a Godot game's music code | REQ-BIND-002 | The first Godot game's own tests pass on cuewerk, and the one-frame outro delay of its current code is gone |
 | v0.7 Editor | REQ-TOOL-004; REQ-DATA-006 | An edit saved in the editor reaches the running game and the KDL diff contains only the changed values |
-| Later | REQ-DATA-005; REQ-MUSIC-007; REQ-BIND-004 (mobile: iOS on a device, Android file access) | — |
+| Later | REQ-MUSIC-007; REQ-BIND-004 (mobile: iOS on a device, Android file access) | — |
 
 ## Notes
 
@@ -17,6 +17,7 @@
 - v0.1 is done (2026-12-20). REQ-MUSIC-006 is implemented; its criterion is checked in v0.6 (REQ-BIND-002).
 - 2026-12-20: the first Unity game targets PC, so mobile (REQ-BIND-004) moved to Later; Android was already measured on a Pixel 6 (ADR-0013).
 - v0.5 in progress (2026-12-20): hot reload is done (`cuewerk play`, Godot, Unity).
+- 2026-12-20: REQ-DATA-005 (release packs, ADR-0016) and Unity package releases (ADR-0017) are done ahead of plan.
 - v0.4 in progress (2026-12-20): device output, `cuewerk play` and `latency`, device output from Godot and Unity, positional sound, and CI builds of the Unity libraries are done; Android measured on a Pixel 6 (device output by default there, ADR-0013; clock follows the render lead, ADR-0014); Windows checked: shared mode about 31 ms, exclusive mode 6 ms (ADR-0015), and Unity plays to the device by default there.
 - v0.3 is done (2026-12-20): a Unity 6000.7.1 PlayMode test plays a cue, receives beat events and ducks.
 - v0.2 is done (2026-12-20) except choosing direct device output from Godot, which comes with v0.4.

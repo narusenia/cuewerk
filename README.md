@@ -37,6 +37,8 @@ cargo run --release -- play battle.kdl --buffer 128 --tap hit
 cargo run --release -- latency --buffer 128
 # On Windows, --exclusive takes the device alone (WASAPI exclusive mode): about 6 ms instead of about 31 ms.
 # play reloads the project when the KDL or a sound file is saved, keeping the cue where it is.
+# Release file: the KDL and its sounds in one .cwp, Vorbis by default (--codec flac), optionally encrypted.
+cargo run --release -- pack battle.kdl -o music.cwp --encrypt light
 cargo test
 ```
 
@@ -62,11 +64,14 @@ cw.set_state(id, "calm")
 
 ### Unity
 
-Build the native library with `mise run unity-plugin` (macOS for now), then add the package to `Packages/manifest.json`:
+Add a release to `Packages/manifest.json`; it carries the native libraries for every platform:
 
 ```json
-"com.cuewerk.cuewerk": "file:/path/to/cuewerk/unity"
+"com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.5.0"
 ```
+
+To work on the package itself, build the macOS library with `mise run unity-plugin` and use `"file:/path/to/cuewerk/unity"`.
+In a release build, load a `.cwp` from `cuewerk pack` instead of the KDL (`SetPackKey` first if it was packed with a key).
 
 Put a `CuewerkAudio` component on a GameObject with an AudioSource:
 

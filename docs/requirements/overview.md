@@ -59,7 +59,7 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-DATA-002 | Direct loading without a build | Must | Done |
 | REQ-DATA-003 | Hot reload | Must | Done |
 | REQ-DATA-004 | Name checks | Must | Draft |
-| REQ-DATA-005 | Shipping build | Should | Draft |
+| REQ-DATA-005 | Shipping build | Should | Done |
 | REQ-DATA-006 | Format-preserving saves | Should | Draft |
 | REQ-BIND-001 | Godot GDExtension | Must | Done |
 | REQ-BIND-002 | Replace a Godot game's own music code | Must | Draft |

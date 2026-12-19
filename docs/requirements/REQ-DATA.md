@@ -95,7 +95,7 @@
 |------|-------|
 | ID | REQ-DATA-005 |
 | Priority | Should |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -103,8 +103,8 @@
 
 ### Acceptance criteria
 
-- [ ] A packed build plays the same cues as the source folder: FLAC packs render the same audio; Vorbis packs keep the same length and events.
-- [ ] A pack encrypted with a key does not load without it, and loads with it.
+- [x] A packed build plays the same cues as the source folder: FLAC packs render the same audio; Vorbis packs keep the same length and events (`tests/pack.rs`).
+- [x] A pack encrypted with a key does not load without it, and loads with it (`tests/pack.rs`).
 
 ### Dependencies
 
