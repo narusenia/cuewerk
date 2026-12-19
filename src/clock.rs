@@ -63,7 +63,7 @@ pub struct Clock {
     stamp: Arc<Stamp>,
     /// Output latency in seconds, from the engine or device the audio goes to.
     pub output_latency: f64,
-    /// The player's calibration offset in seconds (REQ-RHYTHM-003 in rhythema). Positive means notes come later.
+    /// The player's calibration offset in seconds. Positive means notes come later.
     pub offset: f64,
     last: f64,
     anchors: HashMap<u32, (u64, u64)>,
@@ -117,8 +117,8 @@ impl Clock {
     }
 }
 
-/// Offset (seconds) that cancels the median tap error against a click on every beat, as rhythema's
-/// `BeatClock.calibration_offset`: taps are in beats; the upper median is taken for an even count.
+/// Offset (seconds) that cancels the median tap error against a click on every beat.
+/// Taps are in beats; the upper median is taken for an even count.
 pub fn calibration_offset(tap_beats: &[f64], click_bpm: f64) -> f64 {
     let mut errors: Vec<f64> = tap_beats.iter().map(|b| (b - b.round()) * 60.0 / click_bpm).collect();
     errors.sort_by(f64::total_cmp);
@@ -167,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn calibration_matches_rhythema() {
+    fn calibration_takes_the_upper_median() {
         // Taps 20 ms, 30 ms and 10 ms late and one 40 ms early at 120 BPM (0.5 s a beat): the upper median is 20 ms.
         let taps = [1.04, 2.06, 3.02, 3.92];
         assert!((calibration_offset(&taps, 120.0) - 0.02).abs() < 1e-9);

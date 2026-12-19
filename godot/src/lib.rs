@@ -206,7 +206,7 @@ impl Cuewerk {
         let Some(at) = opt_timing(&timing) else { return false };
         self.call(|c| c.go(player as u32, &section.to_string(), at, fade_beats))
     }
-    /// rhythema's `play_outro`: the first allowed boundary at or after `earliest_bar`; the bar arrives as `scheduled`.
+    /// Moves to `section` at the first allowed boundary at or after `earliest_bar`; the bar arrives as `scheduled`.
     #[func]
     fn go_after(&mut self, player: i64, section: GString, earliest_bar: i64, timing: GString) -> bool {
         let Some(at) = opt_timing(&timing) else { return false };
@@ -232,7 +232,7 @@ impl Cuewerk {
         let Some(at) = timing_or(&timing, Timing::Now) else { return false };
         self.call(|c| c.stinger(player as u32, &stinger.to_string(), at))
     }
-    /// Jumps to `secs` of song time along the default path (rhythema's `skip_to`).
+    /// Jumps to `secs` of song time along the default path (e.g. to skip the intro).
     #[func]
     fn seek(&mut self, player: i64, secs: f64) -> bool {
         self.call(|c| c.seek(player as u32, secs))

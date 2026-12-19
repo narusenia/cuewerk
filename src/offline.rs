@@ -8,7 +8,7 @@
 //! bar:8    param danger 0.7      # the head of bar 8
 //! beat:30  stinger win beat
 //! bar:12   go outro every:4 fade=1
-//! 0        go_after outro 10     # rhythema's play_outro(10)
+//! 0        go_after outro 10     # the outro at the first allowed bar from 10
 //! bar:4    part drums off fade=2 bar
 //! bar:4    duck 6 1 1 now
 //! 0        seek 7.5

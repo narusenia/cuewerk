@@ -789,11 +789,10 @@ mod tests {
 
     const SKYLINE: &str = r#"
 cuewerk 1
-// rhythema's static_skyline_128.song (4/4: intro 4 bars, loop 40 bars, outro 4 bars)
-cue "static_skyline_128" bpm=128 meter=4 key="A" title="Static Skyline 128" {
-    section "intro" next="loop" { part "all" "static_skyline_128_intro.wav" }
-    section "loop" next="loop" { part "all" "static_skyline_128_loop.wav" }
-    section "outro" { part "all" "static_skyline_128_outro.wav" }
+cue "skyline" bpm=128 meter=4 key="A" title="Skyline" {
+    section "intro" next="loop" { part "all" "skyline_intro.wav" }
+    section "loop" next="loop" { part "all" "skyline_loop.wav" }
+    section "outro" { part "all" "skyline_outro.wav" }
     state "command" parts="all"
     state "player" parts="all"
     state "enemy" parts="all"
@@ -802,13 +801,13 @@ cue "static_skyline_128" bpm=128 meter=4 key="A" title="Static Skyline 128" {
 "#;
 
     #[test]
-    fn reads_rhythema_song() {
+    fn reads_a_layered_song() {
         let cues = parse(SKYLINE, Path::new("music/skyline.kdl")).unwrap().cues;
         let c = &cues[0];
-        assert_eq!((c.name.as_str(), c.bpm, c.meter), ("static_skyline_128", 128.0, 4));
-        assert_eq!(c.meta("title"), Some("Static Skyline 128"));
+        assert_eq!((c.name.as_str(), c.bpm, c.meter), ("skyline", 128.0, 4));
+        assert_eq!(c.meta("title"), Some("Skyline"));
         assert_eq!(c.sections.iter().map(|s| s.next).collect::<Vec<_>>(), [Some(1), Some(1), None]);
-        assert_eq!(c.sections[2].files[0].file, Path::new("music/static_skyline_128_outro.wav"));
+        assert_eq!(c.sections[2].files[0].file, Path::new("music/skyline_outro.wav"));
         assert_eq!(c.states[3].section, Some(2));
         assert_eq!(c.states[0].at, None);
     }

@@ -67,7 +67,7 @@ fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-5
 }
 
-/// REQ-MUSIC-002: intro → loop → loop → outro with no gap and no overlap, like rhythema's play_outro.
+/// REQ-MUSIC-002: intro → loop → loop → outro with no gap and no overlap, the outro starting at the first allowed bar.
 #[test]
 fn intro_loop_outro_is_gapless() {
     let f = fixture(2, "");
@@ -196,7 +196,7 @@ fn direct_calls() {
     assert!(close(at(&r, BAR + BEAT - 1), 0.6 * g));
     assert!(close(at(&r, BAR + 2 * BEAT), 0.6));
 
-    // Skip the intro like rhythema's skip_to: song time jumps to bar 1 and beats count from 4.
+    // Skip the intro: song time jumps to bar 1 and beats count from 4.
     let r = render(&f, "0 seek 2.0", 2.0);
     assert!(close(at(&r, 0), 0.6));
     let first_beat = r.events.iter().find_map(|e| match e.kind {
@@ -233,31 +233,31 @@ fn render_is_deterministic() {
     assert!(a.audio == b.audio && !a.audio.is_empty());
 }
 
-/// Done-when check for v0.1 on rhythema's real song: intro, loop and outro join sample for sample.
-/// Run with RHYTHEMA_DIR=<rhythema checkout> cargo test -- --ignored
+/// Done-when check for v0.1 on a real song: intro, loop and outro join sample for sample.
+/// CUEWERK_SONG names a KDL file whose first cue has sections `intro`, `loop` and `outro` with one part each
+/// and no params, gains or effects (so the render must equal the files);
+/// CUEWERK_SONG_RATE is the files' sample rate (default 44100). Run with `cargo test --release -- --ignored`.
 #[test]
 #[ignore]
-fn rhythema_static_skyline_is_gapless() {
-    let root = std::env::var("RHYTHEMA_DIR").expect("set RHYTHEMA_DIR");
-    let dir = Path::new(&root).join("assets/music/static_skyline_128");
-    let tmp = tempfile::tempdir().unwrap();
-    let kdl = tmp.path().join("skyline.kdl");
-    let f = |name: &str| dir.join(format!("static_skyline_128_{name}.wav")).display().to_string();
-    std::fs::write(&kdl, format!(r#"cuewerk 1
-cue "static_skyline_128" bpm=128 meter=4 {{
-    section "intro" next="loop" {{ part "all" "{}" }}
-    section "loop" next="loop" {{ part "all" "{}" }}
-    section "outro" {{ part "all" "{}" }}
-}}"#, f("intro"), f("loop"), f("outro"))).unwrap();
-    let lib = Library::new(44100);
-    let pr = engine::load_project(&lib, &kdl).unwrap();
-    // Intro 4 bars, loop 40 bars twice, outro from bar 84.
-    let r = offline::render(&lib, &pr, &pr.cues[0], &parse_ops("0 go_after outro 84").unwrap(), 400.0).unwrap();
+fn real_song_is_gapless() {
+    let kdl = std::env::var("CUEWERK_SONG").expect("set CUEWERK_SONG");
+    let rate = std::env::var("CUEWERK_SONG_RATE").map_or(44100, |r| r.parse().unwrap());
+    let lib = Library::new(rate);
+    let pr = engine::load_project(&lib, Path::new(&kdl)).unwrap();
+    let cue = &pr.cues[0];
+    let bars = |name: &str| {
+        let s = cue.def.section(name).unwrap_or_else(|| panic!("no section {name}"));
+        (cue.section_frames(s) as f64 / (cue.frames_per_beat() * cue.def.meter as f64)).round() as i64
+    };
+    // The loop plays twice, then the outro.
+    let outro_bar = bars("intro") + 2 * bars("loop");
+    let r = offline::render(&lib, &pr, cue, &parse_ops(&format!("0 go_after outro {outro_bar}")).unwrap(), 3600.0).unwrap();
     let mut expect = vec![];
     for name in ["intro", "loop", "loop", "outro"] {
-        let mut l = Library::new(44100);
+        let mut l = Library::new(rate);
         l.stream_over_secs = f64::MAX;
-        let cuewerk::clip::Clip::Memory(d) = l.open(&dir.join(format!("static_skyline_128_{name}.wav"))).unwrap() else { panic!() };
+        let file = &cue.def.sections[cue.def.section(name).unwrap()].files[0].file;
+        let cuewerk::clip::Clip::Memory(d) = l.open(file).unwrap() else { panic!() };
         expect.extend_from_slice(&d);
     }
     assert_eq!(r.audio.len(), expect.len());

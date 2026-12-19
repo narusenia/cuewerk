@@ -23,7 +23,7 @@ pub const MAX_BLOCK: usize = 1024;
 const SCHED_CAP: usize = 64;
 const STINGER_CAP: usize = 16;
 const VOICE_CAP: usize = 64;
-/// Section and part lengths may miss whole bars by this much (rhythema used the same 2 ms).
+/// Section and part lengths may miss whole bars by this much.
 const BAR_TOLERANCE_SECS: f64 = 0.002;
 
 /// A cue with its sound files opened at the engine's rate.
@@ -576,7 +576,7 @@ impl Controller {
         self.send(Command::Go { id, section: s, at, fade_beats, after_bar: None })
     }
 
-    /// Like rhythema's `play_outro`: moves to `section` at the first allowed boundary at or after `earliest_bar`.
+    /// Moves to `section` at the first allowed boundary at or after `earliest_bar`.
     /// The chosen bar arrives as `EventKind::Scheduled`.
     pub fn go_after(&mut self, id: PlayerId, section: &str, earliest_bar: i64, at: Option<Timing>) -> Result<(), Error> {
         let s = self.lookup(id, "section", section, Cue::section)?;
@@ -595,7 +595,7 @@ impl Controller {
         self.send(Command::AtBar(id, bar, token))
     }
 
-    /// Drops the cue's music by `db` at `at`, holds for `hold_beats`, then recovers over `release_beats` (rhythema ADR-0019).
+    /// Drops the cue's music by `db` at `at`, holds for `hold_beats`, then recovers over `release_beats`.
     /// Stingers are not ducked.
     pub fn duck(&mut self, id: PlayerId, db: f32, hold_beats: f64, release_beats: f64, at: Timing) -> Result<(), Error> {
         self.cue(id)?;
@@ -607,7 +607,7 @@ impl Controller {
         self.send(Command::Stinger(id, s, at))
     }
 
-    /// Jumps to `secs` of song time along the default path (first section, then each `next`), like rhythema's `skip_to`.
+    /// Jumps to `secs` of song time along the default path (first section, then each `next`), e.g. to skip the intro.
     pub fn seek(&mut self, id: PlayerId, secs: f64) -> Result<(), Error> {
         let c = self.cue(id)?;
         let frame = (secs.max(0.0) * c.rate as f64).round() as u64;
