@@ -62,6 +62,10 @@ cue "a" bpm=120 bus="Music" {
     ctl.go_after(id, "outro", 20, Some(Timing::Every(2))).unwrap();
     ctl.seek(id, 10.0).unwrap();
     step(&mut eng, &mut ctl, 400);
+    // Hot reload swaps the player on the audio thread (REQ-DATA-003).
+    let again = engine::load_project(&lib, &d.join("a.kdl")).unwrap();
+    ctl.reload(&again).unwrap();
+    step(&mut eng, &mut ctl, 30);
     let _ = ctl.stop(id); // the outro may already have ended the cue
     step(&mut eng, &mut ctl, 2);
 }

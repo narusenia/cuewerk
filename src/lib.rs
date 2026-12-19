@@ -8,6 +8,7 @@ pub mod device;
 pub mod engine;
 pub mod fx;
 pub mod offline;
+pub mod reload;
 
 pub use clock::calibration_offset;
 pub use data::{LoadError, Timing};

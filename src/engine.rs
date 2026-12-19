@@ -336,12 +336,23 @@ enum Command {
     Sound(usize, [f32; 2]),
     ProjectParam(usize, f32),
     BusVolume(usize, f32),
+    Reload(Box<Reload>),
+}
+
+/// A player swap for hot reload (REQ-DATA-003): a fresh player for the new cue, and where each of the old cue's
+/// sections, parts and params sits in the new one (matched by name on the game thread).
+struct Reload {
+    player: Box<Player>,
+    sections: Vec<Option<usize>>,
+    parts: Vec<Option<usize>>,
+    params: Vec<Option<usize>>,
 }
 
 /// What the audio thread hands back to be freed on the game thread.
 enum Trash {
     Player(#[allow(dead_code)] Box<Player>),
     Mixer(#[allow(dead_code)] Box<Mixer>),
+    Reload(#[allow(dead_code)] Box<Reload>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -508,10 +519,19 @@ impl Engine {
                 }
                 return;
             }
+            Command::Reload(mut r) => {
+                if let Some(old) = self.players.iter_mut().find(|p| p.id == r.player.id) {
+                    r.player.take_over(old, &r.sections, &r.parts, &r.params);
+                    std::mem::swap(old, &mut r.player);
+                }
+                // The old player (now in `r`) and the maps are freed on the game thread.
+                let _ = self.trash.push(Trash::Reload(r));
+                return;
+            }
             _ => {}
         }
         let id = match &cmd {
-            Command::Play(_) | Command::Mixer(_) | Command::Sound(..) | Command::ProjectParam(..) | Command::BusVolume(..) => 0,
+            Command::Play(_) | Command::Mixer(_) | Command::Sound(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => 0,
             Command::Stop(id) | Command::State(id, _) | Command::Param(id, ..) | Command::AtBar(id, ..) => *id,
             Command::Stinger(id, ..) | Command::Seek(id, _) => *id,
             Command::Go { id, .. } | Command::Part { id, .. } | Command::Duck { id, .. } => *id,
@@ -525,7 +545,9 @@ impl Engine {
         let Some(p) = self.players.iter_mut().find(|p| p.id == id) else { return };
         let ev = &mut self.events;
         match cmd {
-            Command::Play(_) | Command::Mixer(_) | Command::Sound(..) | Command::ProjectParam(..) | Command::BusVolume(..) => unreachable!(),
+            Command::Play(_) | Command::Mixer(_) | Command::Sound(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => {
+                unreachable!()
+            }
             Command::Stop(_) => {
                 p.ended = true;
                 p.emit(ev, frame, p.pos, EventKind::Ended);
@@ -661,6 +683,27 @@ impl Controller {
 
     fn project_lookup(&self, kind: &'static str, name: &str, f: impl Fn(&Project, &str) -> Option<usize>) -> Result<usize, Error> {
         f(&self.project.def, name).ok_or_else(|| Error::Unknown { kind, name: name.into(), cue: "(project)".into() })
+    }
+
+    /// Hot reload (REQ-DATA-003): switches to `project` like `set_project`, and every playing cue that the new
+    /// project still has switches to its new content where it is: same section (by name) and place in it, parts
+    /// on or off and params as they were. A cue the new project lacks plays on unchanged.
+    pub fn reload(&mut self, project: &Arc<LoadedProject>) -> Result<(), Error> {
+        self.set_project(project)?;
+        let ids: Vec<PlayerId> = self.cues.keys().copied().collect();
+        for id in ids {
+            let old = Arc::clone(&self.cues[&id]);
+            let Some(new) = project.cue(&old.def.name).cloned() else { continue };
+            let r = Reload {
+                player: Box::new(Player::new(id, Arc::clone(&new))),
+                sections: old.def.sections.iter().map(|s| new.def.section(&s.name)).collect(),
+                parts: old.def.parts.iter().map(|p| new.def.part(p)).collect(),
+                params: old.def.params.iter().map(|p| new.def.param(&p.name)).collect(),
+            };
+            self.send(Command::Reload(Box::new(r)))?;
+            self.cues.insert(id, new);
+        }
+        Ok(())
     }
 
     /// Plays a sound effect from the project on its bus, now.
@@ -834,6 +877,40 @@ impl Player {
         };
         p.update_params();
         p
+    }
+
+    /// Takes over `old`'s place for hot reload: song position, section (mapped by name; its place in it kept,
+    /// or ending now if the new one is shorter), part gains and param values. Real-time safe.
+    // shortcut: scheduled actions, a pending go, playing stingers and an outgoing crossfade are dropped on reload.
+    fn take_over(&mut self, old: &Player, sections: &[Option<usize>], parts: &[Option<usize>], params: &[Option<usize>]) {
+        self.pos = old.pos;
+        self.started = old.started;
+        self.ended = old.ended;
+        let offset = old.pos.saturating_sub(old.cur.start);
+        match sections.get(old.cur.section).copied().flatten() {
+            Some(s) => {
+                self.cur = Inst { section: s, start: old.pos - offset.min(self.cue.sections[s].len), fade: None };
+                self.base = old.base;
+                self.next_beat = old.next_beat;
+            }
+            None => {
+                // The section is gone: start the new cue's first section here, counting beats on.
+                self.cur = Inst { section: 0, start: old.pos, fade: None };
+                self.base = old.base + old.next_beat as i64;
+                self.next_beat = 0;
+            }
+        }
+        for (i, m) in parts.iter().enumerate() {
+            if let (Some(j), Some(r)) = (m, old.part.get(i)) {
+                self.part[*j] = *r;
+            }
+        }
+        for (i, m) in params.iter().enumerate() {
+            if let (Some(j), Some(v)) = (m, old.param_values.get(i)) {
+                self.param_values[*j] = *v;
+            }
+        }
+        self.update_params();
     }
 
     fn emit(&self, ev: &mut Producer<Event>, frame: u64, song: u64, kind: EventKind) {
