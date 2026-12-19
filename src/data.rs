@@ -114,6 +114,8 @@ impl Project {
         for c in &self.cues {
             files.extend(c.sections.iter().flat_map(|s| s.files.iter().map(|f| f.file.clone())));
             files.extend(c.stingers.iter().map(|s| s.file.clone()));
+            files.extend(c.beds.iter().map(|b| b.file.clone()));
+            files.extend(c.scatters.iter().flat_map(|s| s.files.iter().cloned()));
         }
         files.sort();
         files.dedup();
@@ -201,6 +203,38 @@ pub struct Cue {
     pub states: Vec<State>,
     pub params: Vec<Param>,
     pub stingers: Vec<Stinger>,
+    /// Randomized one-shots (REQ-AMB-002); each is also a part, so states and params reach it.
+    pub scatters: Vec<Scatter>,
+    /// Seed for the scatters' random draws; `None` draws a new one each play.
+    pub seed: Option<u64>,
+    /// An `ambience` node (REQ-AMB-001, ADR-0011): no tempo or sections; it counts in seconds (60 BPM in 1/4),
+    /// sends no section, beat or bar events, and its beds loop on their own lengths.
+    pub ambience: bool,
+    /// Ambience beds; each is also a part.
+    pub beds: Vec<Bed>,
+    /// State applied at once when the cue starts (ambience `state=`).
+    pub start_state: Option<usize>,
+}
+
+/// A looping ambience layer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bed {
+    pub part: usize,
+    pub file: PathBuf,
+    pub gain_db: f32,
+}
+
+/// Randomized one-shots: one of `files` every `interval` seconds, with gain (dB), pitch (semitones) and pan
+/// (-1 left to 1 right) drawn from their ranges; with `at`, each start waits for the cue's next beat or bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scatter {
+    pub part: usize,
+    pub files: Vec<PathBuf>,
+    pub interval: (f64, f64),
+    pub gain_db: (f32, f32),
+    pub pitch: (f32, f32),
+    pub pan: (f32, f32),
+    pub at: Option<Timing>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -444,14 +478,14 @@ impl Parser<'_> {
                     }
                     pr.sounds.push(Sound { name, file: self.dir.join(self.arg_str(n, 1)?), bus, gain_db: self.gain(n)?, near, far });
                 }
-                "cue" => {
-                    let cue = self.cue(n, &pr)?;
+                "cue" | "ambience" => {
+                    let cue = if n.name().value() == "cue" { self.cue(n, &pr)? } else { self.ambience(n, &pr)? };
                     if pr.cue(&cue.name).is_some() {
                         return self.err(n, format!("cue \"{}\" is defined twice", cue.name));
                     }
                     pr.cues.push(cue);
                 }
-                other => return self.err(n, format!("unknown node `{other}` (expected cue, bus, param or sound)")),
+                other => return self.err(n, format!("unknown node `{other}` (expected cue, ambience, bus, param or sound)")),
             }
         }
         Ok(pr)
@@ -548,10 +582,16 @@ impl Parser<'_> {
             states: vec![],
             params: vec![],
             stingers: vec![],
+            scatters: vec![],
+            seed: None,
+            ambience: false,
+            beds: vec![],
+            start_state: None,
         };
         for e in n.entries().iter().filter(|e| e.name().is_some()) {
             let key = e.name().unwrap().value();
             match key {
+                "seed" => cue.seed = Some(self.num(n, e.value(), key)? as u64),
                 "bpm" => cue.bpm = self.num(n, e.value(), key)?,
                 "meter" => cue.meter = self.num(n, e.value(), key)? as u32,
                 "bus" => cue.bus = self.bus_ref(pr, n, e.value())?,
@@ -645,33 +685,10 @@ impl Parser<'_> {
                     cue.states.push(State { name, parts, section, at, fade_beats });
                 }
                 "param" => {
-                    self.allow(c, &["default"])?;
-                    let name = self.arg_str(c, 0)?.to_string();
-                    if cue.param(&name).is_some() {
-                        return self.err(c, format!("param \"{name}\" is defined twice"));
-                    }
-                    let default = match c.get("default") {
-                        Some(v) => self.num(c, v, "default")? as f32,
-                        None => 0.0,
-                    };
-                    let mut targets = vec![];
-                    for t in c.children().map_or(&[][..], |d| d.nodes()) {
-                        self.allow(t, &[])?;
-                        let (target, skip) = match t.name().value() {
-                            "volume" => {
-                                let part = self.arg_str(t, 0)?;
-                                match cue.part(part) {
-                                    Some(i) => (Target::Volume(i), 1),
-                                    None => return self.err(t, format!("unknown part \"{part}\"")),
-                                }
-                            }
-                            "lowpass" => (Target::Lowpass, 0),
-                            other => return self.err(t, format!("unknown param target `{other}` (expected `volume` or `lowpass`)")),
-                        };
-                        targets.push(ParamTarget { target, curve: self.curve(t, skip)? });
-                    }
-                    cue.params.push(Param { name, default, targets });
+                    let p = self.param(&cue, c)?;
+                    cue.params.push(p);
                 }
+                "scatter" => self.scatter(&mut cue, c)?,
                 "stinger" => {
                     self.allow(c, &["gain", "bus"])?;
                     let name = self.arg_str(c, 0)?.to_string();
@@ -686,6 +703,169 @@ impl Parser<'_> {
                 }
                 other => return self.err(c, format!("unknown node `{other}` in a cue")),
             }
+        }
+        Ok(cue)
+    }
+
+    fn param(&self, cue: &Cue, c: &KdlNode) -> R<Param> {
+        self.allow(c, &["default"])?;
+        let name = self.arg_str(c, 0)?.to_string();
+        if cue.param(&name).is_some() {
+            return self.err(c, format!("param \"{name}\" is defined twice"));
+        }
+        let default = match c.get("default") {
+            Some(v) => self.num(c, v, "default")? as f32,
+            None => 0.0,
+        };
+        let mut targets = vec![];
+        for t in c.children().map_or(&[][..], |d| d.nodes()) {
+            self.allow(t, &[])?;
+            let (target, skip) = match t.name().value() {
+                "volume" => {
+                    let part = self.arg_str(t, 0)?;
+                    match cue.part(part) {
+                        Some(i) => (Target::Volume(i), 1),
+                        None => return self.err(t, format!("unknown part \"{part}\"")),
+                    }
+                }
+                "lowpass" => (Target::Lowpass, 0),
+                other => return self.err(t, format!("unknown param target `{other}` (expected `volume` or `lowpass`)")),
+            };
+            targets.push(ParamTarget { target, curve: self.curve(t, skip)? });
+        }
+        Ok(Param { name, default, targets })
+    }
+
+    /// Adds a new part named by `n`'s first argument; an error if the name is taken.
+    fn new_part(&self, cue: &mut Cue, n: &KdlNode) -> R<usize> {
+        let name = self.arg_str(n, 0)?;
+        if cue.part(name).is_some() {
+            return self.err(n, format!("\"{name}\" is defined twice"));
+        }
+        cue.parts.push(name.to_string());
+        Ok(cue.parts.len() - 1)
+    }
+
+    /// Two numbers `lo hi` (lo <= hi) from a child node of `n` named `key`, or `default`.
+    fn range(&self, n: &KdlNode, key: &str, default: (f64, f64)) -> R<(f64, f64)> {
+        let Some(c) = n.children().and_then(|d| d.get(key)) else { return Ok(default) };
+        self.allow(c, &[])?;
+        let v = c.entries().iter().map(|e| self.num(c, e.value(), key)).collect::<R<Vec<_>>>()?;
+        match v[..] {
+            [x] => Ok((x, x)),
+            [lo, hi] if lo <= hi => Ok((lo, hi)),
+            _ => self.err(c, format!("`{key}` takes one number or a range `lo hi`")),
+        }
+    }
+
+    fn scatter(&self, cue: &mut Cue, c: &KdlNode) -> R<()> {
+        self.allow(c, &["at"])?;
+        let at = match c.get("at") {
+            Some(_) if cue.ambience => return self.err(c, "an ambience has no beat: put a scatter with `at` in a cue"),
+            Some(v) => Some(self.timing(c, v)?),
+            None => None,
+        };
+        let part = self.new_part(cue, c)?;
+        let mut files = vec![];
+        for f in c.children().map_or(&[][..], |d| d.nodes()) {
+            match f.name().value() {
+                "file" => {
+                    self.allow(f, &[])?;
+                    files.push(self.dir.join(self.arg_str(f, 0)?));
+                }
+                "interval" | "gain" | "pitch" | "pan" => {}
+                other => return self.err(f, format!("unknown node `{other}` in a scatter (expected file, interval, gain, pitch or pan)")),
+            }
+        }
+        if files.is_empty() {
+            return self.err(c, "a scatter needs at least one `file`");
+        }
+        let interval = self.range(c, "interval", (1.0, 1.0))?;
+        if interval.0 <= 0.0 {
+            return self.err(c, "a scatter's interval must be above 0 seconds");
+        }
+        let f = |r: (f64, f64)| (r.0 as f32, r.1 as f32);
+        let gain_db = f(self.range(c, "gain", (0.0, 0.0))?);
+        let pitch = f(self.range(c, "pitch", (0.0, 0.0))?);
+        let pan = f(self.range(c, "pan", (0.0, 0.0))?);
+        if pan.0 < -1.0 || pan.1 > 1.0 {
+            return self.err(c, "pan goes from -1 to 1");
+        }
+        cue.scatters.push(Scatter { part, files, interval, gain_db, pitch, pan, at });
+        Ok(())
+    }
+
+    /// An `ambience` node: beds and scatters as parts of one silent, endless section counted in seconds.
+    fn ambience(&self, n: &KdlNode, pr: &Project) -> R<Cue> {
+        self.allow(n, &["bus", "seed", "state"])?;
+        let mut cue = Cue {
+            name: self.arg_str(n, 0)?.to_string(),
+            bus: match n.get("bus") {
+                Some(v) => self.bus_ref(pr, n, v)?,
+                None => pr.master(),
+            },
+            bpm: 60.0,
+            meter: 1,
+            meta: vec![],
+            sections: vec![Section { name: "_".into(), next: Some(0), exit: Timing::Now, files: vec![], markers: vec![] }],
+            parts: vec![],
+            states: vec![],
+            params: vec![],
+            stingers: vec![],
+            scatters: vec![],
+            seed: match n.get("seed") {
+                Some(v) => Some(self.num(n, v, "seed")? as u64),
+                None => None,
+            },
+            ambience: true,
+            beds: vec![],
+            start_state: None,
+        };
+        let children: &[KdlNode] = n.children().map_or(&[], |d| d.nodes());
+        // Layers first, so states and params can name any of them.
+        for c in children {
+            match c.name().value() {
+                "bed" => {
+                    self.allow(c, &["gain"])?;
+                    let part = self.new_part(&mut cue, c)?;
+                    cue.beds.push(Bed { part, file: self.dir.join(self.arg_str(c, 1)?), gain_db: self.gain(c)? });
+                }
+                "scatter" => self.scatter(&mut cue, c)?,
+                "state" | "param" => {}
+                other => return self.err(c, format!("unknown node `{other}` in an ambience (expected bed, scatter, state or param)")),
+            }
+        }
+        if cue.parts.is_empty() {
+            return self.err(n, "an ambience needs at least one bed or scatter");
+        }
+        for c in children {
+            match c.name().value() {
+                "state" => {
+                    self.allow(c, &["play", "fade"])?;
+                    let name = self.arg_str(c, 0)?.to_string();
+                    if cue.state(&name).is_some() {
+                        return self.err(c, format!("state \"{name}\" is defined twice"));
+                    }
+                    let parts = match c.get("play") {
+                        Some(v) => self.part_list(&cue, c, v)?,
+                        None => return self.err(c, "an ambience state needs play=\"bed,scatter,...\""),
+                    };
+                    let fade_beats = match c.get("fade") {
+                        Some(v) => self.num(c, v, "fade")?,
+                        None => 0.0,
+                    };
+                    cue.states.push(State { name, parts: Some(parts), section: None, at: Some(Timing::Now), fade_beats });
+                }
+                "param" => {
+                    let p = self.param(&cue, c)?;
+                    cue.params.push(p);
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = n.get("state") {
+            let name = v.as_string().unwrap_or_default();
+            cue.start_state = Some(cue.state(name).ok_or_else(|| self.err::<()>(n, format!("unknown state \"{name}\"")).unwrap_err())?);
         }
         Ok(cue)
     }

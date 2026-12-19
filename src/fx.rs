@@ -245,8 +245,14 @@ pub fn positional(source: [f32; 3], listener: [f32; 3], right: [f32; 3], near: f
         Some(far) => (1.0 - (dist - near) / (far - near)).clamp(0.0, 1.0),
         None => 1.0,
     };
-    let angle = (side + 1.0) * std::f32::consts::FRAC_PI_4;
-    [angle.cos() * fade, angle.sin() * fade]
+    let [l, r] = pan(side);
+    [l * fade, r * fade]
+}
+
+/// Constant-power pan: -1 is left, 0 the middle (-3 dB each side), 1 right.
+pub fn pan(side: f32) -> [f32; 2] {
+    let angle = (side.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+    [angle.cos(), angle.sin()]
 }
 
 #[cfg(test)]

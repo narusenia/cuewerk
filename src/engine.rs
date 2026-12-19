@@ -22,6 +22,8 @@ pub use crate::fx::db_to_lin;
 pub const MAX_BLOCK: usize = 1024;
 const SCHED_CAP: usize = 64;
 const STINGER_CAP: usize = 16;
+/// Scatter one-shots playing at once in one player; more are skipped.
+const SCATTER_CAP: usize = 32;
 const VOICE_CAP: usize = 64;
 /// Section and part lengths may miss whole bars by this much.
 const BAR_TOLERANCE_SECS: f64 = 0.002;
@@ -37,6 +39,16 @@ pub struct LoadedCue {
     stingers: Vec<(Clip, f32, Option<usize>)>,
     /// Parts named by some state's `parts=`; a state switches these and leaves the others alone.
     governed: Vec<bool>,
+    /// Ambience beds: part, clip, gain.
+    beds: Vec<(usize, Clip, f32)>,
+    scatters: Vec<LoadedScatter>,
+}
+
+struct LoadedScatter {
+    /// In-memory stereo frames of each file.
+    clips: Vec<Arc<[f32]>>,
+    /// Interval in frames.
+    interval: (f64, f64),
 }
 
 struct LoadedSection {
@@ -66,7 +78,11 @@ pub fn load(lib: &Library, cue: &Cue, file: &Path) -> Result<Arc<LoadedCue>, Loa
     let tol = BAR_TOLERANCE_SECS * rate as f64;
     let open = |p: &Path| lib.open(p).map_err(&err);
     let mut sections = vec![];
-    for s in &cue.sections {
+    if cue.ambience {
+        // One silent, endless second: time runs and states apply; the beds and scatters make the sound.
+        sections.push(LoadedSection { len: rate as u64, beats: 1, files: vec![] });
+    }
+    for s in cue.sections.iter().filter(|_| !cue.ambience) {
         let mut files = vec![];
         for f in &s.files {
             files.push((f.part, open(&f.file)?, db_to_lin(f.gain_db)));
@@ -97,7 +113,27 @@ pub fn load(lib: &Library, cue: &Cue, file: &Path) -> Result<Arc<LoadedCue>, Loa
             governed[p] = true;
         }
     }
-    Ok(Arc::new(LoadedCue { def: cue.clone(), rate, spb, sections, stingers, governed }))
+    let mut beds = vec![];
+    for b in &cue.beds {
+        let clip = open(&b.file)?;
+        if clip.frames() == 0 {
+            return Err(err(format!("{}: empty", b.file.display())));
+        }
+        beds.push((b.part, clip, db_to_lin(b.gain_db)));
+    }
+    let mut scatters = vec![];
+    for s in &cue.scatters {
+        let mut clips = vec![];
+        for f in &s.files {
+            match open(f)? {
+                Clip::Memory(d) if !d.is_empty() => clips.push(d),
+                Clip::Memory(_) => return Err(err(format!("{}: empty", f.display()))),
+                Clip::Stream(_) => return Err(err(format!("{}: too long for a scatter (it must load into memory)", f.display()))),
+            }
+        }
+        scatters.push(LoadedScatter { clips, interval: (s.interval.0 * rate as f64, s.interval.1 * rate as f64) });
+    }
+    Ok(Arc::new(LoadedCue { def: cue.clone(), rate, spb, sections, stingers, governed, beds, scatters }))
 }
 
 /// Reads a KDL file and loads every cue in it (REQ-DATA-002: no build step).
@@ -616,7 +652,15 @@ impl Controller {
     pub fn play(&mut self, cue: &Arc<LoadedCue>) -> Result<PlayerId, Error> {
         let id = self.next_id;
         self.next_id += 1;
-        self.send(Command::Play(Box::new(Player::new(id, Arc::clone(cue)))))?;
+        let seed = cue.def.seed.unwrap_or_else(|| {
+            use std::hash::{BuildHasher, Hasher};
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u32(id);
+            h.finish()
+        });
+        let mut p = Box::new(Player::new(id, Arc::clone(cue)));
+        p.seed(seed);
+        self.send(Command::Play(p))?;
         self.cues.insert(id, Arc::clone(cue));
         Ok(id)
     }
@@ -824,6 +868,37 @@ enum Action {
     Part { part: usize, on: bool, len: u64 },
     Duck(Duck),
     Stinger(usize),
+    Scatter(usize),
+}
+
+/// A playing scatter one-shot: source frame = (song frame - start) * ratio.
+struct ScatterVoice {
+    scatter: usize,
+    clip: usize,
+    start: u64,
+    ratio: f64,
+    lr: [f32; 2],
+}
+
+/// xorshift64*: small, fast and the same everywhere, so a seed replays exactly.
+#[derive(Clone, Copy)]
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Rng {
+        // Spread small seeds and avoid the all-zero state.
+        Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    /// Uniform in [0, 1).
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn range(&mut self, (lo, hi): (f64, f64)) -> f64 {
+        lo + (hi - lo) * self.next()
+    }
 }
 
 struct StingerVoice {
@@ -853,6 +928,10 @@ struct Player {
     at_bars: Vec<(i64, u64)>,
     duck: Option<(u64, Duck)>,
     stingers: Vec<StingerVoice>,
+    rng: Rng,
+    /// Song frame of each scatter's next draw.
+    scatter_next: Vec<u64>,
+    scatter_voices: Vec<ScatterVoice>,
     read: Vec<f32>,
     mix: Vec<f32>,
 }
@@ -880,12 +959,46 @@ impl Player {
             at_bars: Vec::with_capacity(SCHED_CAP),
             duck: None,
             stingers: Vec::with_capacity(STINGER_CAP),
+            rng: Rng::new(0),
+            scatter_next: vec![u64::MAX; cue.scatters.len()],
+            scatter_voices: Vec::with_capacity(SCATTER_CAP),
             read: vec![0.0; MAX_BLOCK * 2],
             mix: vec![0.0; MAX_BLOCK * 2],
             cue,
         };
+        if let Some(s) = p.cue.def.start_state
+            && let Some(parts) = &p.cue.def.states[s].parts
+        {
+            for (i, &governed) in p.cue.governed.iter().enumerate() {
+                if governed {
+                    let v = if parts.contains(&i) { 1.0 } else { 0.0 };
+                    p.part[i] = Ramp { from: v, to: v, start: 0, len: 0 };
+                }
+            }
+        }
         p.update_params();
         p
+    }
+
+    /// Seeds the scatters' random draws and draws each one's first time.
+    fn seed(&mut self, seed: u64) {
+        self.rng = Rng::new(seed);
+        for i in 0..self.scatter_next.len() {
+            self.scatter_next[i] = self.pos + self.rng.range(self.cue.scatters[i].interval).round().max(1.0) as u64;
+        }
+    }
+
+    /// Starts a one-shot of scatter `i` at song frame `p`, drawing its file, gain, pitch and pan.
+    fn spawn(&mut self, i: usize, p: u64) {
+        let s = &self.cue.def.scatters[i];
+        let n = self.cue.scatters[i].clips.len();
+        let clip = ((self.rng.next() * n as f64) as usize).min(n - 1);
+        let gain = db_to_lin(self.rng.range((s.gain_db.0 as f64, s.gain_db.1 as f64)) as f32);
+        let ratio = 2f64.powf(self.rng.range((s.pitch.0 as f64, s.pitch.1 as f64)) / 12.0);
+        let [l, r] = crate::fx::pan(self.rng.range((s.pan.0 as f64, s.pan.1 as f64)) as f32);
+        if self.scatter_voices.len() < SCATTER_CAP {
+            self.scatter_voices.push(ScatterVoice { scatter: i, clip, start: p, ratio, lr: [l * gain, r * gain] });
+        }
     }
 
     /// Takes over `old`'s place for hot reload: song position, section (mapped by name; its place in it kept,
@@ -893,6 +1006,10 @@ impl Player {
     // shortcut: scheduled actions, a pending go, playing stingers and an outgoing crossfade are dropped on reload.
     fn take_over(&mut self, old: &Player, sections: &[Option<usize>], parts: &[Option<usize>], params: &[Option<usize>]) {
         self.pos = old.pos;
+        let mut rng = old.rng;
+        self.seed(rng.0);
+        rng.next();
+        self.rng = rng;
         self.started = old.started;
         self.ended = old.ended;
         let offset = old.pos.saturating_sub(old.cur.start);
@@ -1062,6 +1179,12 @@ impl Player {
         }
         self.go = None;
         self.sched.clear();
+        // One-shots count from their start; after a jump they would play from the wrong place (or before it).
+        self.stingers.clear();
+        self.scatter_voices.clear();
+        for i in 0..self.scatter_next.len() {
+            self.scatter_next[i] = song + self.rng.range(self.cue.scatters[i].interval).round().max(1.0) as u64;
+        }
     }
 
     fn render(&mut self, mixer: &mut Mixer, n: usize, frame0: u64, ev: &mut Producer<Event>) {
@@ -1084,6 +1207,9 @@ impl Player {
             for &(t, _) in &self.sched {
                 e = e.min(t);
             }
+            for &t in &self.scatter_next {
+                e = e.min(t);
+            }
             debug_assert!(e > p, "everything due at {p} was applied");
             let lo = ((p - p0) * 2) as usize;
             let hi = ((e - p0) * 2) as usize;
@@ -1097,9 +1223,12 @@ impl Player {
     /// Applies everything that happens at song frame `p` (engine frame `f`), in order:
     /// section end or switch, scheduled actions, then the beat.
     fn process_due(&mut self, p: u64, f: u64, ev: &mut Producer<Event>) {
+        let ambience = self.cue.def.ambience;
         if !self.started {
             self.started = true;
-            self.emit(ev, f, p, EventKind::Section(self.cur.section));
+            if !ambience {
+                self.emit(ev, f, p, EventKind::Section(self.cur.section));
+            }
         }
         let sec_end = self.cur.start + self.cue.sections[self.cur.section].len;
         let switch = match self.go {
@@ -1125,7 +1254,21 @@ impl Player {
             self.out = (fade > 0).then_some(Inst { fade: Some(Fade { start: p, len: fade, rising: false }), ..self.cur });
             self.cur = Inst { section: s, start: p, fade: (fade > 0).then_some(Fade { start: p, len: fade, rising: true }) };
             self.next_beat = signalled as u64;
-            self.emit(ev, f, p, EventKind::Section(s));
+            if !ambience {
+                self.emit(ev, f, p, EventKind::Section(s));
+            }
+        }
+        for i in 0..self.scatter_next.len() {
+            if self.scatter_next[i] <= p {
+                match self.cue.def.scatters[i].at {
+                    Some(at) => {
+                        let t = self.target(at).0;
+                        self.schedule(t, Action::Scatter(i));
+                    }
+                    None => self.spawn(i, p),
+                }
+                self.scatter_next[i] = p + self.rng.range(self.cue.scatters[i].interval).round().max(1.0) as u64;
+            }
         }
         let mut i = 0;
         while i < self.sched.len() {
@@ -1142,6 +1285,7 @@ impl Player {
                             self.stingers.push(StingerVoice { idx, start: p });
                         }
                     }
+                    Action::Scatter(s) => self.spawn(s, p),
                 }
             } else {
                 i += 1;
@@ -1151,11 +1295,15 @@ impl Player {
             let k = self.next_beat;
             self.next_beat += 1;
             let beat = self.base + k as i64;
-            self.emit(ev, f, p, EventKind::Beat(beat));
+            if !ambience {
+                self.emit(ev, f, p, EventKind::Beat(beat));
+            }
             let meter = self.cue.def.meter as u64;
             if k.is_multiple_of(meter) {
                 let bar = beat.div_euclid(meter as i64);
-                self.emit(ev, f, p, EventKind::Bar(bar));
+                if !ambience {
+                    self.emit(ev, f, p, EventKind::Bar(bar));
+                }
                 let sec = self.cur.section;
                 for (mi, m) in self.cue.def.sections[sec].markers.iter().enumerate() {
                     if m.bar as u64 * meter == k {
@@ -1207,6 +1355,53 @@ impl Player {
                     mix[i * 2] += fr[0] * gg;
                     mix[i * 2 + 1] += fr[1] * gg;
                 }
+            }
+        }
+        for (part, clip, gain) in &self.cue.beds {
+            // Each bed loops on its own length, from song frame 0.
+            let read = &mut self.read[..n * 2];
+            let len = clip.frames();
+            let mut done = 0;
+            while done < n {
+                let at = (p + done as u64) % len;
+                let k = (n - done).min((len - at) as usize);
+                clip.read(at, &mut read[done * 2..(done + k) * 2]);
+                done += k;
+            }
+            let (ramp, g) = (self.part[*part], gain * self.param_gain[*part]);
+            for (i, fr) in read.as_chunks::<2>().0.iter().enumerate() {
+                let gg = g * ramp.at(p + i as u64);
+                mix[i * 2] += fr[0] * gg;
+                mix[i * 2 + 1] += fr[1] * gg;
+            }
+        }
+        let mut v = 0;
+        while v < self.scatter_voices.len() {
+            let sv = &self.scatter_voices[v];
+            let part = self.cue.def.scatters[sv.scatter].part;
+            let data = &self.cue.scatters[sv.scatter].clips[sv.clip];
+            let frames = data.len() / 2;
+            let (ramp, g) = (self.part[part], self.param_gain[part]);
+            let mut ended = false;
+            for i in 0..n {
+                let f = p + i as u64;
+                let t = (f - sv.start) as f64 * sv.ratio;
+                let k = t as usize;
+                if k + 1 >= frames {
+                    ended = true;
+                    break;
+                }
+                let x = (t - k as f64) as f32;
+                let gg = g * ramp.at(f);
+                for c in 0..2 {
+                    let s = data[k * 2 + c] + (data[k * 2 + 2 + c] - data[k * 2 + c]) * x;
+                    mix[i * 2 + c] += s * sv.lr[c] * gg;
+                }
+            }
+            if ended {
+                self.scatter_voices.swap_remove(v);
+            } else {
+                v += 1;
             }
         }
         if let Some(o) = self.out

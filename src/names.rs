@@ -23,6 +23,14 @@ fn project_groups(p: &Project) -> Vec<Group> {
 }
 
 fn cue_groups(c: &Cue) -> Vec<Group> {
+    if c.ambience {
+        // Beds and scatters are its layers; its one section is internal.
+        return vec![
+            ("layer", uniq(c.parts.iter().cloned())),
+            ("state", uniq(c.states.iter().map(|s| s.name.clone()))),
+            ("param", uniq(c.params.iter().map(|x| x.name.clone()))),
+        ];
+    }
     vec![
         ("section", uniq(c.sections.iter().map(|s| s.name.clone()))),
         ("part", uniq(c.parts.iter().cloned())),
@@ -147,6 +155,7 @@ cue "battle theme" bpm=120 {
     param "danger" { volume "bass" 0 -20 1 0 }
     stinger "hit" "h.wav"
 }
+ambience "field" { bed "air" "a.wav"; state "quiet" play="air" }
 "#;
 
     #[test]
@@ -156,6 +165,7 @@ cue "battle theme" bpm=120 {
         assert!(gd.contains("const SOUND_HIT_1 := \"hit-1\"\n"), "{gd}");
         assert!(gd.contains("class BattleTheme:\n\tconst NAME := \"battle theme\"\n\tconst SECTION_INTRO := \"intro\"\n"), "{gd}");
         assert!(gd.contains("\tconst MARKER_DROP := \"drop\"\n"), "{gd}");
+        assert!(gd.contains("class Field:\n\tconst NAME := \"field\"\n\tconst LAYER_AIR := \"air\"\n\tconst STATE_QUIET"), "{gd}");
         let cs = csharp(&p, "m.kdl", "Music").unwrap();
         // Names sit in a class per kind, so a bus may share the outer class's name.
         assert!(cs.contains("public static class Bus\n    {\n        public const string Music = \"Music\";"), "{cs}");
