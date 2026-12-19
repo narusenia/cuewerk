@@ -75,7 +75,7 @@
 | Item | Value |
 |------|-------|
 | ID | REQ-BIND-004 |
-| Priority | Must |
+| Priority | Should |
 | Status | Draft |
 
 ### Description

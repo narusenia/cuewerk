@@ -27,7 +27,7 @@
 |------|-------|
 | ID | REQ-TOOL-002 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -37,7 +37,7 @@
 
 ### Acceptance criteria
 
-- [ ] On macOS and Windows, a key press changes the state on the next allowed boundary, and the display follows the beat. (macOS checked; Windows not yet.)
+- [x] On macOS and Windows, a key press changes the state on the next allowed boundary, and the display follows the beat.
 
 ### Dependencies
 

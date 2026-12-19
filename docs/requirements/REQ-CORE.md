@@ -118,7 +118,7 @@
 |------|-------|
 | ID | REQ-CORE-006 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -127,7 +127,7 @@
 
 ### Acceptance criteria
 
-- [ ] On macOS and Windows, `cuewerk play` (REQ-TOOL-002) sounds through the device and shows the output latency. (macOS checked; Windows not yet.)
+- [x] On macOS and Windows, `cuewerk play` (REQ-TOOL-002) sounds through the device and shows the output latency.
 - [x] On Linux, the device backend builds and its tests pass in CI (see limitations).
 
 ### Dependencies
@@ -154,3 +154,24 @@
 
 - None
 
+## REQ-CORE-008: Low-latency output on Windows
+
+| Item | Value |
+|------|-------|
+| ID | REQ-CORE-008 |
+| Priority | Should |
+| Status | Draft |
+
+### Description
+
+- Windows' shared mode runs in 10 ms periods on common drivers, which gives about 31 ms of output latency.
+- Device output can use WASAPI exclusive mode instead, as an option the game offers its players: lower latency, while other applications' sound is held off.
+
+### Acceptance criteria
+
+- [ ] On Windows, `cuewerk latency --exclusive` reports a lower output latency than shared mode, and the clock stays within 1 ms.
+- [ ] When exclusive mode cannot be opened, device output falls back to shared mode.
+
+### Dependencies
+
+- REQ-CORE-006

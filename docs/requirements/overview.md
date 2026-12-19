@@ -40,8 +40,9 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-CORE-003 | Buses and effects | Must | Done |
 | REQ-CORE-004 | Decoding and streaming | Must | Done |
 | REQ-CORE-005 | Engine output | Must | Done |
-| REQ-CORE-006 | Device output | Must | Draft |
+| REQ-CORE-006 | Device output | Must | Done |
 | REQ-CORE-007 | Calibration helper | Should | Done |
+| REQ-CORE-008 | Low-latency output on Windows | Should | Draft |
 | REQ-MUSIC-001 | Sections | Must | Done |
 | REQ-MUSIC-002 | Gapless intro, loop and outro | Must | Done |
 | REQ-MUSIC-003 | Parts | Must | Done |
@@ -63,9 +64,9 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-BIND-001 | Godot GDExtension | Must | Done |
 | REQ-BIND-002 | Replace a Godot game's own music code | Must | Draft |
 | REQ-BIND-003 | Unity C# | Must | Done |
-| REQ-BIND-004 | Unity on mobile | Must | Draft |
+| REQ-BIND-004 | Unity on mobile | Should | Draft |
 | REQ-BIND-005 | Same output in Godot and Unity | Should | Done |
 | REQ-TOOL-001 | Offline render command | Must | Done |
-| REQ-TOOL-002 | Device play command | Must | Draft |
+| REQ-TOOL-002 | Device play command | Must | Done |
 | REQ-TOOL-003 | Check command | Must | Draft |
 | REQ-TOOL-004 | Editor GUI | Should | Draft |
