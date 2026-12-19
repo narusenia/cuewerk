@@ -261,7 +261,7 @@ impl Mixer {
                     data::BusTarget::Volume(b) => self.buses[b].param_gain *= db_to_lin(y),
                     data::BusTarget::Lowpass(b) => {
                         if let Some(Fx::Lp(lp)) = self.buses[b].fx.iter_mut().find(|f| matches!(f, Fx::Lp(_))) {
-                            lp.set_cutoff(y);
+                            lp.glide_to(y);
                         }
                     }
                 }
@@ -1145,8 +1145,7 @@ impl Player {
             }
         }
         if let (Some(lp), Some(c)) = (&mut self.lowpass, cutoff) {
-            // shortcut: the cutoff jumps once per command; smooth it if sweeps zipper.
-            lp.set_cutoff(c);
+            lp.glide_to(c);
         }
     }
 

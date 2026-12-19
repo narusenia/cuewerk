@@ -48,13 +48,31 @@ pub struct Lowpass {
     a: [f32; 2],
     z: [[f32; 2]; 2],
     pub cutoff: f32,
+    /// Where `glide_to` is heading; the cutoff follows it in steps of `GLIDE_STEP` frames.
+    target: f32,
+    /// Fraction of the way (in log frequency) covered per step: about a 20 ms time constant.
+    glide: f32,
+    processed: bool,
+    /// Frames left before the next glide step; counted across calls, so any block size renders the same.
+    to_step: usize,
 }
+
+const GLIDE_STEP: usize = 32;
 
 impl Lowpass {
     pub fn new(rate: u32, cutoff: f32) -> Lowpass {
-        let mut l = Lowpass { rate: rate as f32, b: [1.0, 0.0, 0.0], a: [0.0, 0.0], z: [[0.0; 2]; 2], cutoff: 0.0 };
+        let glide = 1.0 - (-(GLIDE_STEP as f32) / (0.02 * rate as f32)).exp();
+        let mut l = Lowpass { rate: rate as f32, b: [1.0, 0.0, 0.0], a: [0.0, 0.0], z: [[0.0; 2]; 2], cutoff: 0.0, target: cutoff, glide, processed: false, to_step: 0 };
         l.set_cutoff(cutoff);
         l
+    }
+
+    /// Moves the cutoff to `hz` smoothly, so parameter sweeps do not zipper. Before any audio it jumps.
+    pub fn glide_to(&mut self, hz: f32) {
+        self.target = hz;
+        if !self.processed {
+            self.set_cutoff(hz);
+        }
     }
 
     pub fn set_cutoff(&mut self, hz: f32) {
@@ -70,6 +88,26 @@ impl Lowpass {
     }
 
     pub fn process(&mut self, buf: &mut [f32]) {
+        self.processed = true;
+        let mut buf = buf;
+        while buf.len() >= 2 {
+            if self.to_step == 0 {
+                self.to_step = GLIDE_STEP;
+                if self.cutoff != self.target {
+                    let (c, t) = (self.cutoff.max(1.0).ln(), self.target.max(1.0).ln());
+                    let next = if (t - c).abs() < 1e-3 { self.target } else { (c + (t - c) * self.glide).exp() };
+                    self.set_cutoff(next);
+                }
+            }
+            let n = self.to_step.min(buf.len() / 2);
+            let (now, rest) = buf.split_at_mut(n * 2);
+            self.filter(now);
+            self.to_step -= n;
+            buf = rest;
+        }
+    }
+
+    fn filter(&mut self, buf: &mut [f32]) {
         for fr in buf.as_chunks_mut::<2>().0 {
             for (c, x) in fr.iter_mut().enumerate() {
                 let z = &mut self.z[c];
@@ -264,6 +302,21 @@ mod tests {
             let v = amp * (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin();
             [v, v]
         }).collect()
+    }
+
+    #[test]
+    fn lowpass_glides_to_a_new_cutoff() {
+        let mut lp = Lowpass::new(48000, 8000.0);
+        lp.process(&mut [0.0; 2]);
+        lp.glide_to(400.0);
+        let mut buf = vec![0.0; 2 * 480];
+        lp.process(&mut buf);
+        // 10 ms in (half a time constant): on the way, not there.
+        assert!(lp.cutoff < 8000.0 && lp.cutoff > 1000.0, "{}", lp.cutoff);
+        for _ in 0..30 {
+            lp.process(&mut buf);
+        }
+        assert_eq!(lp.cutoff, 400.0);
     }
 
     #[test]
