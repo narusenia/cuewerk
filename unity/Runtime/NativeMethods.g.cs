@@ -90,6 +90,24 @@ namespace Cuewerk
         internal static extern long cw_play(CwSystem* sys, byte* cue, int len);
 
         /// <summary>
+        ///  Switches to a state from the cue's data.
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`; `name` points to `len` bytes.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_set_state", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_set_state(CwSystem* sys, uint player, byte* name, int len);
+
+        /// <summary>
+        ///  Sets a cue parameter (0 to 1).
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`; `name` points to `len` bytes.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_set_param", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_set_param(CwSystem* sys, uint player, byte* name, int len, float value);
+
+        /// <summary>
         ///  Moves to `section` at `timing` ("" for the section's exit), crossfading over `fade_beats`.
         ///
         ///  # Safety
@@ -158,6 +176,33 @@ namespace Cuewerk
         /// </summary>
         [DllImport(__DllName, EntryPoint = "cw_stop", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int cw_stop(CwSystem* sys, uint player);
+
+        /// <summary>
+        ///  Plays a project sound effect on its bus, now.
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`; `name` points to `len` bytes.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_play_sound", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_play_sound(CwSystem* sys, byte* name, int len);
+
+        /// <summary>
+        ///  Sets a project parameter (0 to 1).
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`; `name` points to `len` bytes.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_set_project_param", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_set_project_param(CwSystem* sys, byte* name, int len, float value);
+
+        /// <summary>
+        ///  Sets a bus's volume in dB.
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`; `name` points to `len` bytes.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_set_bus_volume", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_set_bus_volume(CwSystem* sys, byte* name, int len, float db);
 
         /// <summary>
         ///  Fills `out` with `count` band levels of a bus with a `spectrum` effect.

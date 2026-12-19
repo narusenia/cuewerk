@@ -248,25 +248,27 @@ pub unsafe extern "C" fn cw_play(sys: *mut CwSystem, cue: *const u8, len: i32) -
     }
 }
 
-macro_rules! name_call {
-    ($(#[$doc:meta])* $fn:ident($($arg:ident: $ty:ty),*) => |$c:ident, $id:ident, $name:ident| $body:expr) => {
-        $(#[$doc])*
-        ///
-        /// # Safety
-        /// `sys` from `cw_new`; `name` points to `len` bytes.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $fn(sys: *mut CwSystem, player: u32, name: *const u8, len: i32 $(, $arg: $ty)*) -> i32 {
-            let s = unsafe { self::sys(sys) };
-            let $name = unsafe { text(name, len) };
-            let $id = player;
-            let r = { let $c = &mut s.ctl; $body };
-            status(s, r)
-        }
-    };
+/// Switches to a state from the cue's data.
+///
+/// # Safety
+/// `sys` from `cw_new`; `name` points to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_set_state(sys: *mut CwSystem, player: u32, name: *const u8, len: i32) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let r = s.ctl.set_state(player, unsafe { text(name, len) });
+    status(s, r)
 }
 
-name_call!(cw_set_state() => |c, id, n| c.set_state(id, n));
-name_call!(cw_set_param(value: f32) => |c, id, n| c.set_param(id, n, value));
+/// Sets a cue parameter (0 to 1).
+///
+/// # Safety
+/// `sys` from `cw_new`; `name` points to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_set_param(sys: *mut CwSystem, player: u32, name: *const u8, len: i32, value: f32) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let r = s.ctl.set_param(player, unsafe { text(name, len) }, value);
+    status(s, r)
+}
 
 /// Moves to `section` at `timing` ("" for the section's exit), crossfading over `fade_beats`.
 ///
@@ -364,23 +366,38 @@ pub unsafe extern "C" fn cw_stop(sys: *mut CwSystem, player: u32) -> i32 {
     status(s, r)
 }
 
-macro_rules! project_call {
-    ($fn:ident($($arg:ident: $ty:ty),*) => |$c:ident, $name:ident| $body:expr) => {
-        /// # Safety
-        /// `sys` from `cw_new`; `name` points to `len` bytes.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $fn(sys: *mut CwSystem, name: *const u8, len: i32 $(, $arg: $ty)*) -> i32 {
-            let s = unsafe { self::sys(sys) };
-            let $name = unsafe { text(name, len) };
-            let r = { let $c = &mut s.ctl; $body };
-            status(s, r)
-        }
-    };
+/// Plays a project sound effect on its bus, now.
+///
+/// # Safety
+/// `sys` from `cw_new`; `name` points to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_play_sound(sys: *mut CwSystem, name: *const u8, len: i32) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let r = s.ctl.play_sound(unsafe { text(name, len) });
+    status(s, r)
 }
 
-project_call!(cw_play_sound() => |c, n| c.play_sound(n));
-project_call!(cw_set_project_param(value: f32) => |c, n| c.set_project_param(n, value));
-project_call!(cw_set_bus_volume(db: f32) => |c, n| c.set_bus_volume(n, db));
+/// Sets a project parameter (0 to 1).
+///
+/// # Safety
+/// `sys` from `cw_new`; `name` points to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_set_project_param(sys: *mut CwSystem, name: *const u8, len: i32, value: f32) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let r = s.ctl.set_project_param(unsafe { text(name, len) }, value);
+    status(s, r)
+}
+
+/// Sets a bus's volume in dB.
+///
+/// # Safety
+/// `sys` from `cw_new`; `name` points to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_set_bus_volume(sys: *mut CwSystem, name: *const u8, len: i32, db: f32) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let r = s.ctl.set_bus_volume(unsafe { text(name, len) }, db);
+    status(s, r)
+}
 
 /// Fills `out` with `count` band levels of a bus with a `spectrum` effect.
 ///
