@@ -49,7 +49,7 @@
 |------|-------|
 | ID | REQ-DATA-003 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -59,8 +59,8 @@
 
 ### Acceptance criteria
 
-- [ ] While a game runs, editing and saving a cue's KDL changes what is heard without restarting.
-- [ ] `cargo test`: reloading a broken file keeps the previous content and returns the error.
+- [x] While a game runs, editing and saving a cue's KDL changes what is heard without restarting. (Checked with `cuewerk play`; Godot `hot_reload`, Unity `hotReload` and `cw_reload` run the same code.)
+- [x] `cargo test`: reloading a broken file keeps the previous content and returns the error (`tests/reload.rs`).
 
 ### Dependencies
 

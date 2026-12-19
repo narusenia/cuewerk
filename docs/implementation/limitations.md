@@ -67,3 +67,9 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 ## Positional sound (REQ-AMB-005)
 
 - The position is fixed when a sound starts; moving sources need a voice handle.
+
+## Hot reload (REQ-DATA-003)
+
+- Changes are found by file modification times, looked at every 0.25 s; a save that keeps the same time and size is missed.
+- A reload drops what a playing cue had scheduled (switches, stingers, ducking), playing stingers and an outgoing crossfade.
+- A reload decodes every file of the project again, changed or not; large projects take a moment before the switch.

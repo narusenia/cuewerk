@@ -16,6 +16,7 @@
 - Gaps accepted for each stage are listed in [limitations.md](limitations.md).
 - v0.1 is done (2026-12-20). REQ-MUSIC-006 is implemented; its criterion is checked in v0.6 (REQ-BIND-002).
 - 2026-12-20: the first Unity game targets PC, so mobile (REQ-BIND-004) moved to Later; Android was already measured on a Pixel 6 (ADR-0013).
+- v0.5 in progress (2026-12-20): hot reload is done (`cuewerk play`, Godot, Unity).
 - v0.4 in progress (2026-12-20): device output, `cuewerk play` and `latency`, device output from Godot and Unity, positional sound, and CI builds of the Unity libraries are done; Android measured on a Pixel 6 (device output by default there, ADR-0013; clock follows the render lead, ADR-0014); Windows checked: shared mode about 31 ms, exclusive mode 6 ms (ADR-0015), and Unity plays to the device by default there.
 - v0.3 is done (2026-12-20): a Unity 6000.7.1 PlayMode test plays a cue, receives beat events and ducks.
 - v0.2 is done (2026-12-20) except choosing direct device output from Godot, which comes with v0.4.

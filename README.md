@@ -36,10 +36,13 @@ cargo run --release -- play battle.kdl --buffer 128 --tap hit
 # How closely the heard-time clock follows real time, and the reported output latency.
 cargo run --release -- latency --buffer 128
 # On Windows, --exclusive takes the device alone (WASAPI exclusive mode): about 6 ms instead of about 31 ms.
+# play reloads the project when the KDL or a sound file is saved, keeping the cue where it is.
 cargo test
 ```
 
 Godot (`device`, `device_buffer`, `device_exclusive`) and Unity (`output`, `bufferFrames`, `exclusiveMode`) can play straight to the device instead of through the engine's mixer. Unity does so by default on Windows and Android (ADR-0013, ADR-0015).
+
+Hot reload: saving the KDL or a sound file switches playing cues to the new content in place; a broken save keeps the old content and reports why. Godot `hot_reload` (signal `reloaded`) and Unity `hotReload` are on in debug builds.
 
 ### Godot
 

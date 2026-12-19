@@ -57,7 +57,7 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-AMB-005 | Panning and distance attenuation | Should | Done |
 | REQ-DATA-001 | KDL format | Must | Done |
 | REQ-DATA-002 | Direct loading without a build | Must | Done |
-| REQ-DATA-003 | Hot reload | Must | Draft |
+| REQ-DATA-003 | Hot reload | Must | Done |
 | REQ-DATA-004 | Name checks | Must | Draft |
 | REQ-DATA-005 | Shipping build | Should | Draft |
 | REQ-DATA-006 | Format-preserving saves | Should | Draft |
