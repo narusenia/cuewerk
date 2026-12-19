@@ -86,6 +86,10 @@ pub struct Cuewerk {
     /// Frames per device callback when `device` is set; 0 keeps the OS default. 128 or 256 is a good start.
     #[export]
     device_buffer: i32,
+    /// With `device` on Windows, take the device alone (WASAPI exclusive mode): about 6 ms instead of about 31 ms,
+    /// while other applications' sound is held off. Falls back to shared mode if refused.
+    #[export]
+    device_exclusive: bool,
     device_output: Option<cuewerk::device::Output>,
     ctl: Option<Controller>,
     lib: Option<Arc<Library>>,
@@ -103,6 +107,7 @@ impl INode for Cuewerk {
             output: "Master".into(),
             device: false,
             device_buffer: 0,
+            device_exclusive: false,
             device_output: None,
             ctl: None,
             lib: None,
@@ -121,6 +126,7 @@ impl INode for Cuewerk {
                 .ok()
                 .map(|mut d| {
                     d.set_buffer_frames(self.device_buffer.max(0) as u32);
+                    d.set_exclusive(self.device_exclusive);
                     d
                 })
         } else {

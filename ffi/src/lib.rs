@@ -126,14 +126,16 @@ pub extern "C" fn cw_new(rate: u32) -> *mut CwSystem {
 }
 
 /// Creates a system that plays straight to the OS default output device, at the device's rate (`cw_rate`).
-/// `buffer_frames` per callback (0 for the OS default). There is no engine to take. Returns null if no device
-/// could be opened.
+/// `buffer_frames` per callback (0 for the OS default). `exclusive` asks for WASAPI exclusive mode on Windows
+/// (lower latency, other applications' sound held off), falling back to shared mode. There is no engine to take.
+/// Returns null if no device could be opened.
 #[unsafe(no_mangle)]
-pub extern "C" fn cw_new_device(buffer_frames: u32) -> *mut CwSystem {
+pub extern "C" fn cw_new_device(buffer_frames: u32, exclusive: bool) -> *mut CwSystem {
     // A panic in the backend (e.g. a platform call it did not expect to fail) must not unwind into C#.
     std::panic::catch_unwind(|| {
         let mut device = cuewerk::device::Device::default_output().ok()?;
         device.set_buffer_frames(buffer_frames);
+        device.set_exclusive(exclusive);
         let (engine, ctl) = engine::new(device.rate());
         let output = device.start(engine).ok()?;
         let sys = cw_new(ctl.clock.rate());

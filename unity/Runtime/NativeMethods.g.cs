@@ -31,11 +31,12 @@ namespace Cuewerk
 
         /// <summary>
         ///  Creates a system that plays straight to the OS default output device, at the device's rate (`cw_rate`).
-        ///  `buffer_frames` per callback (0 for the OS default). There is no engine to take. Returns null if no device
-        ///  could be opened.
+        ///  `buffer_frames` per callback (0 for the OS default). `exclusive` asks for WASAPI exclusive mode on Windows
+        ///  (lower latency, other applications' sound held off), falling back to shared mode. There is no engine to take.
+        ///  Returns null if no device could be opened.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "cw_new_device", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern CwSystem* cw_new_device(uint buffer_frames);
+        internal static extern CwSystem* cw_new_device(uint buffer_frames, [MarshalAs(UnmanagedType.U1)] bool exclusive);
 
         /// <summary>
         ///  The output latency the clock uses now, in seconds (set by the engine or reported by the device).

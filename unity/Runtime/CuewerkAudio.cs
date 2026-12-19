@@ -37,6 +37,11 @@ namespace Cuewerk
         /// <summary>Frames per device callback for device output; 0 picks 192 on Android and the OS default elsewhere.</summary>
         public int bufferFrames;
 
+        /// <summary>With device output on Windows, take the device alone (WASAPI exclusive mode): about 6 ms instead
+        /// of about 31 ms, while other applications' sound is held off. Falls back to shared mode if refused.
+        /// Best offered to players as a setting.</summary>
+        public bool exclusiveMode;
+
         CwSystem* sys;
         CwEngine* engine;
         readonly object gate = new object();
@@ -52,7 +57,7 @@ namespace Cuewerk
             {
                 // shortcut: 192 frames (4 bursts of 48) suits a Pixel 6; measure other devices' bursts.
                 int frames = bufferFrames > 0 ? bufferFrames : android ? 192 : 0;
-                sys = NativeMethods.cw_new_device((uint)frames);
+                sys = NativeMethods.cw_new_device((uint)frames, exclusiveMode);
                 if (sys == null) Debug.LogError("cuewerk: no output device; using the AudioSource");
             }
             if (sys == null)
