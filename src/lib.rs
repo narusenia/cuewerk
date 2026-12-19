@@ -3,6 +3,8 @@
 pub mod clip;
 pub mod clock;
 pub mod data;
+#[cfg(feature = "device")]
+pub mod device;
 pub mod engine;
 pub mod fx;
 pub mod offline;
