@@ -13,3 +13,6 @@ symphonia = { version = "0.6.1", features = ["wav", "flac", "pcm"] }
 [dev-dependencies]
 assert_no_alloc = "1.1.2"
 tempfile = "3.27.0"
+
+[workspace]
+members = ["godot"]

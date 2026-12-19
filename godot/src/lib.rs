@@ -1,0 +1,340 @@
+//! Godot binding (REQ-BIND-001): a `Cuewerk` node that plays cues through Godot's mixer.
+//!
+//! The node's audio goes out through an `AudioStreamPlayer` child on the Godot bus named by `output`.
+//! cuewerk mixes its own buses inside; Godot only sees one stereo stream (ADR-0002, ADR-0003).
+//! Events become signals when they are heard, carrying the heard time they happened at.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use cuewerk::clip::{Library, Worker};
+use cuewerk::engine::{self, Controller, Engine, Event, EventKind, LoadedCue, LoadedProject};
+use cuewerk::Timing;
+use godot::classes::{AudioServer, AudioStream, AudioStreamPlayback, AudioStreamPlayer, IAudioStream, IAudioStreamPlayback, INode, Node, ProjectSettings};
+use godot::classes::native::AudioFrame;
+use godot_core::meta::RawPtr;
+use godot::prelude::*;
+
+struct CuewerkExtension;
+
+#[gdextension]
+unsafe impl ExtensionLibrary for CuewerkExtension {}
+
+/// The stream Godot plays; hands its engine to the one playback it makes.
+#[derive(GodotClass)]
+#[class(base = AudioStream, no_init)]
+pub struct CuewerkStream {
+    engine: Mutex<Option<Engine>>,
+    base: Base<AudioStream>,
+}
+
+#[godot_api]
+impl IAudioStream for CuewerkStream {
+    fn instantiate_playback(&self) -> Option<Gd<AudioStreamPlayback>> {
+        let engine = self.engine.lock().unwrap().take();
+        if engine.is_none() {
+            godot_error!("cuewerk: the stream was already instantiated once");
+        }
+        Some(Gd::from_init_fn(|base| CuewerkPlayback { engine, playing: false, base }).upcast())
+    }
+}
+
+#[derive(GodotClass)]
+#[class(base = AudioStreamPlayback, no_init)]
+pub struct CuewerkPlayback {
+    engine: Option<Engine>,
+    playing: bool,
+    base: Base<AudioStreamPlayback>,
+}
+
+#[godot_api]
+impl IAudioStreamPlayback for CuewerkPlayback {
+    fn start(&mut self, _from_pos: f64) {
+        self.playing = true;
+    }
+    fn stop(&mut self) {
+        self.playing = false;
+    }
+    fn is_playing(&self) -> bool {
+        self.playing
+    }
+    fn get_playback_position(&self) -> f64 {
+        0.0
+    }
+    unsafe fn mix_rawptr(&mut self, buffer: RawPtr<*mut AudioFrame>, _rate_scale: f32, frames: i32) -> i32 {
+        // SAFETY: Godot passes `frames` AudioFrames ({left, right} f32, repr(C)), i.e. frames * 2 floats.
+        let out = unsafe { std::slice::from_raw_parts_mut(buffer.ptr() as *mut f32, frames as usize * 2) };
+        match &mut self.engine {
+            Some(e) => e.render(out),
+            None => out.fill(0.0),
+        }
+        frames
+    }
+}
+
+/// Plays cuewerk projects. Call `load_project`, then `play` cues and drive them by state, param or direct calls.
+#[derive(GodotClass)]
+#[class(base = Node)]
+pub struct Cuewerk {
+    /// Godot bus the mix goes out on.
+    #[export]
+    output: StringName,
+    ctl: Option<Controller>,
+    lib: Option<Arc<Library>>,
+    _worker: Option<Worker>,
+    project: Option<Arc<LoadedProject>>,
+    cues: HashMap<u32, Arc<LoadedCue>>,
+    pending: Vec<Event>,
+    base: Base<Node>,
+}
+
+#[godot_api]
+impl INode for Cuewerk {
+    fn init(base: Base<Node>) -> Self {
+        Cuewerk {
+            output: "Master".into(),
+            ctl: None,
+            lib: None,
+            _worker: None,
+            project: None,
+            cues: HashMap::new(),
+            pending: vec![],
+            base,
+        }
+    }
+
+    fn ready(&mut self) {
+        let rate = AudioServer::singleton().get_mix_rate() as u32;
+        let (engine, ctl) = engine::new(rate);
+        let lib = Arc::new(Library::new(rate));
+        self._worker = Some(lib.spawn_worker());
+        self.lib = Some(lib);
+        self.ctl = Some(ctl);
+        let stream = Gd::from_init_fn(|base| CuewerkStream { engine: Mutex::new(Some(engine)), base });
+        let mut player = AudioStreamPlayer::new_alloc();
+        player.set_stream(&stream);
+        player.set_bus(&self.output);
+        self.base_mut().add_child(&player);
+        player.play();
+    }
+
+    fn process(&mut self, _delta: f64) {
+        let Some(ctl) = &mut self.ctl else { return };
+        ctl.clock.output_latency = AudioServer::singleton().get_output_latency();
+        self.pending.extend(ctl.poll());
+        let now = ctl.clock.heard_time();
+        let rate = ctl.clock.rate() as f64;
+        let due: Vec<Event> = self.pending.iter().filter(|e| e.frame as f64 / rate <= now).copied().collect();
+        self.pending.retain(|e| e.frame as f64 / rate > now);
+        for e in due {
+            self.emit(e, rate);
+        }
+    }
+}
+
+#[godot_api]
+impl Cuewerk {
+    /// A beat was heard; `beat` counts from 0 at the cue start. `time` is when, on the `heard_time()` scale.
+    #[signal]
+    fn beat(player: i64, beat: i64, time: f64);
+    #[signal]
+    fn bar(player: i64, bar: i64, time: f64);
+    #[signal]
+    fn section(player: i64, section: GString, time: f64);
+    #[signal]
+    fn marker(player: i64, marker: GString, time: f64);
+    /// A section switch was scheduled for the head of `bar` (from `go`, `go_after` or a state).
+    #[signal]
+    fn scheduled(player: i64, section: GString, bar: i64);
+    #[signal]
+    fn due(player: i64, token: i64, time: f64);
+    #[signal]
+    fn ended(player: i64);
+
+    /// Loads a project file (KDL) and switches the buses and sounds to it. Returns "" or the error.
+    #[func]
+    fn load_project(&mut self, path: GString) -> GString {
+        let (Some(lib), Some(ctl)) = (&self.lib, &mut self.ctl) else { return "cuewerk: not ready yet".into() };
+        let path = ProjectSettings::singleton().globalize_path(&path).to_string();
+        match engine::load_project(lib, std::path::Path::new(&path)) {
+            Ok(p) => {
+                if let Err(e) = ctl.set_project(&p) {
+                    return GString::from(&e.to_string());
+                }
+                self.project = Some(p);
+                "".into()
+            }
+            Err(e) => GString::from(&e.to_string()),
+        }
+    }
+
+    /// Starts a cue from the loaded project. Returns its player id, or -1.
+    #[func]
+    fn play(&mut self, cue: GString) -> i64 {
+        let Some(c) = self.project.as_ref().and_then(|p| p.cue(&cue.to_string())).cloned() else {
+            godot_error!("cuewerk: no cue \"{cue}\" in the loaded project");
+            return -1;
+        };
+        match self.ctl.as_mut().map(|ctl| ctl.play(&c)) {
+            Some(Ok(id)) => {
+                self.cues.insert(id, c);
+                id as i64
+            }
+            Some(Err(e)) => {
+                godot_error!("cuewerk: {e}");
+                -1
+            }
+            None => -1,
+        }
+    }
+
+    #[func]
+    fn stop(&mut self, player: i64) -> bool {
+        self.call(|c| c.stop(player as u32))
+    }
+    #[func]
+    fn set_state(&mut self, player: i64, state: GString) -> bool {
+        self.call(|c| c.set_state(player as u32, &state.to_string()))
+    }
+    #[func]
+    fn set_param(&mut self, player: i64, param: GString, value: f32) -> bool {
+        self.call(|c| c.set_param(player as u32, &param.to_string(), value))
+    }
+    /// `timing`: "" (the section's exit), now, beat, bar, end or "every N".
+    #[func]
+    fn go(&mut self, player: i64, section: GString, timing: GString, fade_beats: f64) -> bool {
+        let Some(at) = opt_timing(&timing) else { return false };
+        self.call(|c| c.go(player as u32, &section.to_string(), at, fade_beats))
+    }
+    /// rhythema's `play_outro`: the first allowed boundary at or after `earliest_bar`; the bar arrives as `scheduled`.
+    #[func]
+    fn go_after(&mut self, player: i64, section: GString, earliest_bar: i64, timing: GString) -> bool {
+        let Some(at) = opt_timing(&timing) else { return false };
+        self.call(|c| c.go_after(player as u32, &section.to_string(), earliest_bar, at))
+    }
+    #[func]
+    fn set_part(&mut self, player: i64, part: GString, on: bool, fade_beats: f64, timing: GString) -> bool {
+        let Some(at) = timing_or(&timing, Timing::Now) else { return false };
+        self.call(|c| c.set_part(player as u32, &part.to_string(), on, fade_beats, at))
+    }
+    /// Emits `due(player, token, time)` when the head of `bar` is heard.
+    #[func]
+    fn at_bar(&mut self, player: i64, bar: i64, token: i64) -> bool {
+        self.call(|c| c.at_bar(player as u32, bar, token as u64))
+    }
+    #[func]
+    fn duck(&mut self, player: i64, db: f32, hold_beats: f64, release_beats: f64, timing: GString) -> bool {
+        let Some(at) = timing_or(&timing, Timing::Now) else { return false };
+        self.call(|c| c.duck(player as u32, db, hold_beats, release_beats, at))
+    }
+    #[func]
+    fn stinger(&mut self, player: i64, stinger: GString, timing: GString) -> bool {
+        let Some(at) = timing_or(&timing, Timing::Now) else { return false };
+        self.call(|c| c.stinger(player as u32, &stinger.to_string(), at))
+    }
+    /// Jumps to `secs` of song time along the default path (rhythema's `skip_to`).
+    #[func]
+    fn seek(&mut self, player: i64, secs: f64) -> bool {
+        self.call(|c| c.seek(player as u32, secs))
+    }
+    #[func]
+    fn play_sound(&mut self, sound: GString) -> bool {
+        self.call(|c| c.play_sound(&sound.to_string()))
+    }
+    #[func]
+    fn set_project_param(&mut self, param: GString, value: f32) -> bool {
+        self.call(|c| c.set_project_param(&param.to_string(), value))
+    }
+    #[func]
+    fn set_bus_volume(&mut self, bus: GString, db: f32) -> bool {
+        self.call(|c| c.set_bus_volume(&bus.to_string(), db))
+    }
+    /// Band levels (about 1.0 for a full-scale sine) of a bus with a `spectrum` effect.
+    #[func]
+    fn spectrum(&self, bus: GString, count: i64, low_hz: f32, high_hz: f32) -> PackedFloat32Array {
+        match self.ctl.as_ref().map(|c| c.spectrum(&bus.to_string(), count.max(1) as usize, low_hz, high_hz)) {
+            Some(Ok(v)) => PackedFloat32Array::from(v.as_slice()),
+            Some(Err(e)) => {
+                godot_error!("cuewerk: {e}");
+                PackedFloat32Array::new()
+            }
+            None => PackedFloat32Array::new(),
+        }
+    }
+    /// Seconds of audio the player hears now (output latency and offset taken off).
+    #[func]
+    fn heard_time(&mut self) -> f64 {
+        self.ctl.as_mut().map_or(0.0, |c| c.clock.heard_time())
+    }
+    /// Song seconds of a player as heard now; -1 before its first event.
+    #[func]
+    fn song_time(&mut self, player: i64) -> f64 {
+        self.ctl.as_mut().and_then(|c| c.clock.song_time_at(player as u32, std::time::Instant::now())).unwrap_or(-1.0)
+    }
+    /// The player's calibration offset in seconds; positive means notes come later.
+    #[func]
+    fn set_offset(&mut self, secs: f64) {
+        if let Some(c) = &mut self.ctl {
+            c.clock.offset = secs;
+        }
+    }
+    /// Offset that cancels the median tap error against a click (taps in beats).
+    #[func]
+    fn calibration_offset(taps: PackedFloat64Array, click_bpm: f64) -> f64 {
+        cuewerk::calibration_offset(taps.as_slice(), click_bpm)
+    }
+}
+
+impl Cuewerk {
+    fn call(&mut self, f: impl FnOnce(&mut Controller) -> Result<(), engine::Error>) -> bool {
+        match self.ctl.as_mut().map(f) {
+            Some(Ok(())) => true,
+            Some(Err(e)) => {
+                godot_error!("cuewerk: {e}");
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn emit(&mut self, e: Event, rate: f64) {
+        let p = e.player as i64;
+        let t = e.frame as f64 / rate;
+        let cue = self.cues.get(&e.player).cloned();
+        let section_name = |s: usize| cue.as_ref().map_or(GString::new(), |c| c.def.sections[s].name.as_str().into());
+        let (name, args): (&str, Vec<Variant>) = match e.kind {
+            EventKind::Beat(b) => ("beat", vec![p.to_variant(), b.to_variant(), t.to_variant()]),
+            EventKind::Bar(b) => ("bar", vec![p.to_variant(), b.to_variant(), t.to_variant()]),
+            EventKind::Section(s) => ("section", vec![p.to_variant(), section_name(s).to_variant(), t.to_variant()]),
+            EventKind::Marker { section, marker } => {
+                let m = cue.as_ref().map_or(GString::new(), |c| c.def.sections[section].markers[marker].name.as_str().into());
+                ("marker", vec![p.to_variant(), m.to_variant(), t.to_variant()])
+            }
+            EventKind::Scheduled { section, bar } => ("scheduled", vec![p.to_variant(), section_name(section).to_variant(), bar.to_variant()]),
+            EventKind::Due(token) => ("due", vec![p.to_variant(), (token as i64).to_variant(), t.to_variant()]),
+            EventKind::Ended => {
+                self.cues.remove(&e.player);
+                ("ended", vec![p.to_variant()])
+            }
+        };
+        self.base_mut().emit_signal(name, &args);
+    }
+}
+
+fn opt_timing(s: &GString) -> Option<Option<Timing>> {
+    let s = s.to_string();
+    if s.is_empty() {
+        return Some(None);
+    }
+    match Timing::parse(&s) {
+        Some(t) => Some(Some(t)),
+        None => {
+            godot_error!("cuewerk: bad timing \"{s}\" (now, beat, bar, end or \"every N\")");
+            None
+        }
+    }
+}
+
+fn timing_or(s: &GString, default: Timing) -> Option<Timing> {
+    opt_timing(s).map(|t| t.unwrap_or(default))
+}
