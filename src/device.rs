@@ -21,6 +21,7 @@ pub struct Output {
     latency: Arc<AtomicU64>,
     frames: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
+    realtime_denied: Arc<AtomicBool>,
 }
 
 impl Device {
@@ -68,8 +69,9 @@ impl Device {
         let latency = Arc::new(AtomicU64::new(0f64.to_bits()));
         let frames = Arc::new(AtomicU64::new(0));
         let failed = Arc::new(AtomicBool::new(false));
+        let realtime_denied = Arc::new(AtomicBool::new(false));
         let channels = self.config.channels as usize;
-        let (lat, fr, fail) = (Arc::clone(&latency), Arc::clone(&frames), Arc::clone(&failed));
+        let (lat, fr, fail, denied) = (Arc::clone(&latency), Arc::clone(&frames), Arc::clone(&failed), Arc::clone(&realtime_denied));
         let stream = self
             .device
             .build_output_stream(
@@ -80,12 +82,16 @@ impl Device {
                     fr.store((out.len() / channels) as u64, Ordering::Relaxed);
                     engine.render_channels(out, channels);
                 },
-                move |_| fail.store(true, Ordering::Relaxed),
+                // Not getting real-time priority (or Android's low-latency mode) is worth knowing but not a failure.
+                move |e: cpal::Error| match e.kind() {
+                    cpal::ErrorKind::RealtimeDenied => denied.store(true, Ordering::Relaxed),
+                    _ => fail.store(true, Ordering::Relaxed),
+                },
                 None,
             )
             .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Output { _stream: stream, latency, frames, failed })
+        Ok(Output { _stream: stream, latency, frames, failed, realtime_denied })
     }
 }
 
@@ -99,6 +105,11 @@ impl Output {
     /// Frames in the last callback (0 until the first).
     pub fn callback_frames(&self) -> u64 {
         self.frames.load(Ordering::Relaxed)
+    }
+
+    /// True if the audio thread did not get real-time priority, or Android's low-latency mode.
+    pub fn realtime_denied(&self) -> bool {
+        self.realtime_denied.load(Ordering::Relaxed)
     }
 
     /// True once the backend reported an error (e.g. the device went away).

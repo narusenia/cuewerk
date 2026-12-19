@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cpal = { version = "0.18.2", optional = true }
+# realtime: a real-time audio thread, and AAudio's low-latency mode on Android.
+cpal = { version = "0.18.2", optional = true, features = ["realtime"] }
 hound = "3.5.1"
 kdl = "6.7.1"
 rtrb = "0.4.1"

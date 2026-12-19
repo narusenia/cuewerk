@@ -195,7 +195,13 @@ fn latency(args: Vec<String>) -> Result<(), String> {
     abs.sort_by(f64::total_cmp);
     let rms = (spread.iter().map(|e| e * e).sum::<f64>() / spread.len() as f64).sqrt();
     let pct = |p: f64| abs[((abs.len() - 1) as f64 * p) as usize] * 1000.0;
-    println!("device: {rate} Hz, {} frames a callback ({}), reported latency {:.1} ms", output.callback_frames(), if asked == 0 { "OS default".into() } else { format!("asked {asked}") }, output.latency() * 1000.0);
+    println!(
+        "device: {rate} Hz, {} frames a callback ({}), reported latency {:.1} ms{}",
+        output.callback_frames(),
+        if asked == 0 { "OS default".into() } else { format!("asked {asked}") },
+        output.latency() * 1000.0,
+        if output.realtime_denied() { ", real-time priority or low-latency mode denied" } else { "" }
+    );
     println!("clock error over {secs} s ({} reads): rms {:.2} ms, p99 {:.2} ms, max {:.2} ms; drift {drift_ppm:.0} ppm", samples.len(), rms * 1000.0, pct(0.99), pct(1.0));
     Ok(())
 }
