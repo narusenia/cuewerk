@@ -1,5 +1,6 @@
 //! `cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav` (REQ-TOOL-001)
-//! `cuewerk play <file.kdl> [--cue NAME]` (REQ-TOOL-002)
+//! `cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--tap SOUND]` (REQ-TOOL-002)
+//! `cuewerk latency [--buffer FRAMES] [--secs SECS]`: how closely the heard-time clock follows real time.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -13,7 +14,8 @@ use cuewerk::device::Device;
 use cuewerk::{EventKind, engine, offline};
 
 const USAGE: &str = "usage: cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav
-       cuewerk play <file.kdl> [--cue NAME]";
+       cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--tap SOUND]
+       cuewerk latency [--buffer FRAMES] [--secs SECS]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -30,6 +32,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     match it.next().as_deref() {
         Some("render") => {}
         Some("play") => return play(it.collect()),
+        Some("latency") => return latency(it.collect()),
         _ => return Err(USAGE.into()),
     }
     let (mut file, mut cue, mut ops, mut out) = (None, None, None, None);
@@ -68,19 +71,23 @@ fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 /// Plays a cue on the default output device. Each line on stdin is an op without its time, as in an ops file
-/// (`state calm`, `go outro bar`, `param intensity 0.8`, `sound hit`); `q` quits.
+/// (`state calm`, `go outro bar`, `param intensity 0.8`, `sound hit`); `q` quits. With `--tap SOUND`, an empty
+/// line plays that sound, to hear how fast a hit sound answers.
 fn play(args: Vec<String>) -> Result<(), String> {
-    let (mut file, mut cue) = (None, None);
+    let (mut file, mut cue, mut tap, mut buffer) = (None, None, None, 0);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--cue" => cue = Some(it.next().ok_or("--cue needs a value")?),
+            "--tap" => tap = Some(it.next().ok_or("--tap needs a value")?),
+            "--buffer" => buffer = it.next().and_then(|v| v.parse().ok()).ok_or("bad --buffer")?,
             _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),
             _ => return Err(format!("unknown argument {a}\n{USAGE}")),
         }
     }
     let file = file.ok_or(USAGE)?;
-    let device = Device::default_output()?;
+    let mut device = Device::default_output()?;
+    device.set_buffer_frames(buffer);
     let (rate, channels) = (device.rate(), device.channels());
     let lib = Arc::new(Library::new(rate));
     let _worker = lib.spawn_worker();
@@ -129,7 +136,7 @@ fn play(args: Vec<String>) -> Result<(), String> {
         if (output.latency(), beat) != shown {
             shown = (output.latency(), beat);
             let (bar, b) = if beat < 0 { (0, 0) } else { (beat.div_euclid(meter) + 1, beat.rem_euclid(meter) + 1) };
-            eprint!("\rbar {bar:>4}  beat {b}/{meter}  {section:<12}  latency {:.1} ms   ", output.latency() * 1000.0);
+            eprint!("\rbar {bar:>4}  beat {b}/{meter}  {section:<12}  latency {:.1} ms, {} frames   ", output.latency() * 1000.0, output.callback_frames());
             let _ = std::io::stderr().flush();
         }
         while let Ok(line) = rx.try_recv() {
@@ -138,6 +145,11 @@ fn play(args: Vec<String>) -> Result<(), String> {
                 return Ok(());
             }
             if line.is_empty() {
+                if let Some(t) = &tap
+                    && let Err(e) = ctl.play_sound(t)
+                {
+                    eprintln!("\r{e}{:30}", "");
+                }
                 continue;
             }
             let r = offline::parse_ops(&format!("0 {line}")).and_then(|ops| offline::apply(&mut ctl, id, &ops[0].kind).map_err(|e| e.to_string()));
@@ -147,5 +159,63 @@ fn play(args: Vec<String>) -> Result<(), String> {
             }
         }
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Plays silence for a while and compares the heard-time clock with the OS clock: the spread is the error a
+/// hit judged on `heard_time()` picks up from the clock itself.
+fn latency(args: Vec<String>) -> Result<(), String> {
+    let (mut buffer, mut secs) = (0, 5.0);
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--buffer" => buffer = it.next().and_then(|v| v.parse().ok()).ok_or("bad --buffer")?,
+            "--secs" => secs = it.next().and_then(|v| v.parse().ok()).ok_or("bad --secs")?,
+            _ => return Err(format!("unknown argument {a}\n{USAGE}")),
+        }
+    }
+    let mut device = Device::default_output()?;
+    let asked = device.set_buffer_frames(buffer);
+    let rate = device.rate();
+    let (engine, mut ctl) = engine::new(rate);
+    let output = device.start(engine)?;
+    std::thread::sleep(Duration::from_millis(500)); // let the stream settle
+    let start = std::time::Instant::now();
+    let mut samples = vec![];
+    while start.elapsed().as_secs_f64() < secs {
+        let now = std::time::Instant::now();
+        samples.push((now.duration_since(start).as_secs_f64(), ctl.clock.mixer_time_at(now)));
+        std::thread::sleep(Duration::from_micros(500));
+    }
+    if output.failed() {
+        return Err("the output device failed".into());
+    }
+    let (spread, drift_ppm) = clock_spread(&samples);
+    let mut abs: Vec<f64> = spread.iter().map(|e| e.abs()).collect();
+    abs.sort_by(f64::total_cmp);
+    let rms = (spread.iter().map(|e| e * e).sum::<f64>() / spread.len() as f64).sqrt();
+    let pct = |p: f64| abs[((abs.len() - 1) as f64 * p) as usize] * 1000.0;
+    println!("device: {rate} Hz, {} frames a callback ({}), reported latency {:.1} ms", output.callback_frames(), if asked == 0 { "OS default".into() } else { format!("asked {asked}") }, output.latency() * 1000.0);
+    println!("clock error over {secs} s ({} reads): rms {:.2} ms, p99 {:.2} ms, max {:.2} ms; drift {drift_ppm:.0} ppm", samples.len(), rms * 1000.0, pct(0.99), pct(1.0));
+    Ok(())
+}
+
+/// Residuals of (wall, clock) samples around their least-squares line, and the line's slope off 1 in ppm.
+fn clock_spread(samples: &[(f64, f64)]) -> (Vec<f64>, f64) {
+    let n = samples.len() as f64;
+    let (mx, my) = samples.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+    let (sxy, sxx) = samples.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + (x - mx) * (y - my), b + (x - mx) * (x - mx)));
+    let slope = sxy / sxx;
+    (samples.iter().map(|(x, y)| y - (my + slope * (x - mx))).collect(), (slope - 1.0) * 1e6)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clock_spread_finds_the_line() {
+        let s: Vec<(f64, f64)> = (0..100).map(|i| (i as f64, 2.0 + i as f64 * 1.0001 + if i % 2 == 0 { 0.001 } else { -0.001 })).collect();
+        let (r, ppm) = super::clock_spread(&s);
+        assert!((ppm - 100.0).abs() < 1.0, "{ppm}");
+        assert!(r.iter().all(|e| (e.abs() - 0.001).abs() < 1e-4));
     }
 }

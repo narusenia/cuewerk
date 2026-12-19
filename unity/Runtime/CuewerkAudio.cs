@@ -30,6 +30,9 @@ namespace Cuewerk
         /// <summary>Play straight to the OS default device instead of through this AudioSource (read in Awake).</summary>
         public bool directOutput;
 
+        /// <summary>Frames per device callback with <see cref="directOutput"/>; 0 keeps the OS default. 128 or 256 is a good start.</summary>
+        public int bufferFrames;
+
         CwSystem* sys;
         CwEngine* engine;
         readonly object gate = new object();
@@ -42,7 +45,7 @@ namespace Cuewerk
         {
             if (directOutput)
             {
-                sys = NativeMethods.cw_new_device();
+                sys = NativeMethods.cw_new_device((uint)Math.Max(bufferFrames, 0));
                 if (sys == null) Debug.LogError("cuewerk: no output device; using the AudioSource");
             }
             if (sys == null)

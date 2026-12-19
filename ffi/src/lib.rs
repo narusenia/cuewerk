@@ -123,10 +123,12 @@ pub extern "C" fn cw_new(rate: u32) -> *mut CwSystem {
 }
 
 /// Creates a system that plays straight to the OS default output device, at the device's rate (`cw_rate`).
-/// There is no engine to take. Returns null if no device could be opened.
+/// `buffer_frames` per callback (0 for the OS default). There is no engine to take. Returns null if no device
+/// could be opened.
 #[unsafe(no_mangle)]
-pub extern "C" fn cw_new_device() -> *mut CwSystem {
-    let Ok(device) = cuewerk::device::Device::default_output() else { return std::ptr::null_mut() };
+pub extern "C" fn cw_new_device(buffer_frames: u32) -> *mut CwSystem {
+    let Ok(mut device) = cuewerk::device::Device::default_output() else { return std::ptr::null_mut() };
+    device.set_buffer_frames(buffer_frames);
     let sys = cw_new(device.rate());
     // SAFETY: just made by cw_new.
     let s = unsafe { &mut *sys };

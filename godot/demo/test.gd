@@ -21,6 +21,7 @@ var sections: Array[String] = []
 var scheduled := -1
 var before := 0.0
 var during := 0.0
+var reads: Array[Vector2] = []  # (wall, heard) seconds, to see how closely the clock follows real time
 
 
 func _initialize() -> void:
@@ -44,6 +45,8 @@ func _initialize() -> void:
 
 func _process(delta: float) -> bool:
 	t += delta
+	if t > 0.7 and t < 2.5:
+		reads.append(Vector2(Time.get_ticks_usec() / 1e6, cw.heard_time()))
 	if step == 0 and t > 0.2:
 		step = 1
 		var err: String = cw.load_project(OS.get_user_data_dir() + "/cuewerk_test/test.kdl")
@@ -62,8 +65,31 @@ func _process(delta: float) -> bool:
 		var ok := beats.size() >= 8 and beats[0] == 0 and beats[3] == 3
 		ok = ok and during < before * 0.5 and before > 0.05
 		ok = ok and scheduled == 2 and sections.has("b")
+		print("clock error %s over %d frames" % [_spread(), reads.size()])
 		return _finish(ok, "beats %s, Music level %.3f then %.3f while the boom sounds, scheduled bar %d, sections %s" % [beats, before, during, scheduled, sections])
 	return false
+
+
+## RMS and max of the clock's residuals around a least-squares line, in ms.
+func _spread() -> String:
+	var mx := 0.0
+	var my := 0.0
+	for r in reads:
+		mx += r.x / reads.size()
+		my += r.y / reads.size()
+	var sxy := 0.0
+	var sxx := 0.0
+	for r in reads:
+		sxy += (r.x - mx) * (r.y - my)
+		sxx += (r.x - mx) * (r.x - mx)
+	var slope := sxy / sxx
+	var sq := 0.0
+	var mx_err := 0.0
+	for r in reads:
+		var e := r.y - (my + slope * (r.x - mx))
+		sq += e * e
+		mx_err = maxf(mx_err, absf(e))
+	return "rms %.2f ms, max %.2f ms" % [sqrt(sq / reads.size()) * 1000.0, mx_err * 1000.0]
 
 
 func _level() -> float:

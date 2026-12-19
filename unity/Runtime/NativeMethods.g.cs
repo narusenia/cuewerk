@@ -31,10 +31,11 @@ namespace Cuewerk
 
         /// <summary>
         ///  Creates a system that plays straight to the OS default output device, at the device's rate (`cw_rate`).
-        ///  There is no engine to take. Returns null if no device could be opened.
+        ///  `buffer_frames` per callback (0 for the OS default). There is no engine to take. Returns null if no device
+        ///  could be opened.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "cw_new_device", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern CwSystem* cw_new_device();
+        internal static extern CwSystem* cw_new_device(uint buffer_frames);
 
         /// <summary>
         ///  # Safety

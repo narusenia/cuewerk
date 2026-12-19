@@ -83,6 +83,9 @@ pub struct Cuewerk {
     /// Play straight to the OS default device instead of through Godot's mixer (read when the node is ready).
     #[export]
     device: bool,
+    /// Frames per device callback when `device` is set; 0 keeps the OS default. 128 or 256 is a good start.
+    #[export]
+    device_buffer: i32,
     device_output: Option<cuewerk::device::Output>,
     ctl: Option<Controller>,
     lib: Option<Arc<Library>>,
@@ -99,6 +102,7 @@ impl INode for Cuewerk {
         Cuewerk {
             output: "Master".into(),
             device: false,
+            device_buffer: 0,
             device_output: None,
             ctl: None,
             lib: None,
@@ -112,7 +116,13 @@ impl INode for Cuewerk {
 
     fn ready(&mut self) {
         let device = if self.device {
-            cuewerk::device::Device::default_output().inspect_err(|e| godot_error!("cuewerk: {e}; using Godot's mixer")).ok()
+            cuewerk::device::Device::default_output()
+                .inspect_err(|e| godot_error!("cuewerk: {e}; using Godot's mixer"))
+                .ok()
+                .map(|mut d| {
+                    d.set_buffer_frames(self.device_buffer.max(0) as u32);
+                    d
+                })
         } else {
             None
         };

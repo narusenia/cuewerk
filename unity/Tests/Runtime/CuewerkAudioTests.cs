@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -49,14 +50,23 @@ cue ""loop"" bpm=120 bus=""Music"" {
             int id = cw.Play("loop");
             Assert.Greater(id, 0);
             Assert.IsTrue(cw.GoAfter(id, "b", 2));
-            yield return new WaitForSecondsRealtime(2.5f);
+            // Read the heard-time clock every frame for 2 s to see how closely it follows real time.
+            var reads = new List<(double wall, double heard)>();
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            yield return null;
+            while (Time.realtimeSinceStartupAsDouble - t0 < 2.5)
+            {
+                if (Time.realtimeSinceStartupAsDouble - t0 > 0.5) reads.Add((Time.realtimeSinceStartupAsDouble, cw.HeardTime));
+                yield return null;
+            }
             float before = cw.Spectrum("Music", 8, 100, 1000).Max();
             cw.PlaySound("boom");
             yield return new WaitForSecondsRealtime(0.3f);
             float during = cw.Spectrum("Music", 8, 100, 1000).Max();
             yield return new WaitForSecondsRealtime(3.5f);
-            Object.Destroy(go);
+            UnityEngine.Object.Destroy(go);
 
+            Debug.Log($"cuewerk ({(directOutput ? "device" : "AudioSource")}): clock error {Spread(reads)} over {reads.Count} frames");
             Debug.Log($"cuewerk ({(directOutput ? "device" : "AudioSource")}): beats [{string.Join(", ", beats)}], Music {before:F3} then {during:F3}, scheduled {scheduled}, sections [{string.Join(", ", sections)}]");
             Assert.GreaterOrEqual(beats.Count, 8);
             Assert.AreEqual(Enumerable.Range(0, beats.Count).Select(i => (long)i), beats);
@@ -64,6 +74,15 @@ cue ""loop"" bpm=120 bus=""Music"" {
             Assert.Less(during, before * 0.5f);
             Assert.AreEqual(2, scheduled);
             Assert.Contains("b", sections);
+        }
+
+        /// <summary>RMS and max of the clock's residuals around a least-squares line, in ms.</summary>
+        static string Spread(List<(double wall, double heard)> s)
+        {
+            double mx = s.Average(p => p.wall), my = s.Average(p => p.heard);
+            double slope = s.Sum(p => (p.wall - mx) * (p.heard - my)) / s.Sum(p => (p.wall - mx) * (p.wall - mx));
+            var r = s.Select(p => p.heard - (my + slope * (p.wall - mx))).ToList();
+            return $"rms {Math.Sqrt(r.Average(e => e * e)) * 1000:F2} ms, max {r.Max(e => Math.Abs(e)) * 1000:F2} ms";
         }
 
         static void WriteWav(string path, float hz, float secs, float amp)
