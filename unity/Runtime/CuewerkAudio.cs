@@ -27,10 +27,14 @@ namespace Cuewerk
         public event Action<int, long, double> OnDue;
         public event Action<int> OnEnded;
 
-        /// <summary>Play straight to the OS default device instead of through this AudioSource (read in Awake).</summary>
-        public bool directOutput;
+        public enum OutputMode { Auto, Engine, Device }
 
-        /// <summary>Frames per device callback with <see cref="directOutput"/>; 0 keeps the OS default. 128 or 256 is a good start.</summary>
+        /// <summary>Where the sound goes (read in Awake). Engine: through this AudioSource. Device: straight to the OS
+        /// default device. Auto: Device on Android, where Unity's own output is high-latency and renders in bursts
+        /// (measured on a Pixel 6), else Engine.</summary>
+        public OutputMode output = OutputMode.Auto;
+
+        /// <summary>Frames per device callback for device output; 0 picks 192 on Android and the OS default elsewhere.</summary>
         public int bufferFrames;
 
         CwSystem* sys;
@@ -43,9 +47,12 @@ namespace Cuewerk
 
         void Awake()
         {
-            if (directOutput)
+            bool android = Application.platform == RuntimePlatform.Android;
+            if (output == OutputMode.Device || (output == OutputMode.Auto && android))
             {
-                sys = NativeMethods.cw_new_device((uint)Math.Max(bufferFrames, 0));
+                // shortcut: 192 frames (4 bursts of 48) suits a Pixel 6; measure other devices' bursts.
+                int frames = bufferFrames > 0 ? bufferFrames : android ? 192 : 0;
+                sys = NativeMethods.cw_new_device((uint)frames);
                 if (sys == null) Debug.LogError("cuewerk: no output device; using the AudioSource");
             }
             if (sys == null)
@@ -264,7 +271,7 @@ namespace Cuewerk
             return result;
         }
 
-        /// <summary>The output latency the clock takes off, in seconds: reported by the device with <see cref="directOutput"/>, else estimated from Unity's DSP buffers.</summary>
+        /// <summary>The output latency the clock takes off, in seconds: reported by the device with device output, else estimated from Unity's DSP buffers.</summary>
         public double OutputLatency => sys == null ? 0 : NativeMethods.cw_output_latency(sys);
 
         /// <summary>Seconds of audio heard now (output latency and offset taken off).</summary>

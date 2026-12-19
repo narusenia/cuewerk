@@ -37,7 +37,7 @@ cue ""loop"" bpm=120 bus=""Music"" {
             go.SetActive(false); // so Awake runs after directOutput is set
             go.AddComponent<AudioSource>();
             var cw = go.AddComponent<CuewerkAudio>();
-            cw.directOutput = directOutput;
+            cw.output = directOutput ? CuewerkAudio.OutputMode.Device : CuewerkAudio.OutputMode.Engine;
             go.SetActive(true);
             var beats = new List<long>();
             var sections = new List<string>();
