@@ -290,3 +290,21 @@ cue "m" bpm=120 bus="Music" { section "l" next="l" { part "a" "loop.wav" } }
     assert!(close(music(16000), 0.25), "back after the release: {}", music(16000));
     assert!(close(music(3 * RATE as usize + 100), 0.25 * 10f32.powf(-12.0 / 20.0)), "project param lowers the bus");
 }
+
+/// REQ-AMB-005: a sound played at a position on the listener's left comes out of the left only, faded by distance.
+#[test]
+fn positioned_sound_pans_and_fades() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(d, "step.wav", 1000, 0.5);
+    std::fs::write(d.join("p.kdl"), "cuewerk 1\nsound \"step\" \"step.wav\" near=1 far=11\n").unwrap();
+    let lib = Library::new(RATE);
+    let pr = engine::load_project(&lib, &d.join("p.kdl")).unwrap();
+    let (mut eng, mut ctl) = engine::new(RATE);
+    ctl.set_project(&pr).unwrap();
+    ctl.set_listener([10.0, 0.0, 0.0], [0.0, 0.0, -1.0]); // facing +x, so the right is -z
+    ctl.play_sound_at("step", [10.0, 0.0, 6.0]).unwrap(); // 6 to the left: halfway from near to far
+    let mut out = vec![0.0; 200];
+    eng.render(&mut out);
+    assert!((out[100] - 0.25).abs() < 1e-5 && out[101].abs() < 1e-6, "left {} right {}", out[100], out[101]);
+}

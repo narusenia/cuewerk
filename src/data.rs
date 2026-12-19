@@ -33,6 +33,7 @@
 //! bus "Master" { limiter ceiling=-0.3 }      // always there; defined here only to add effects
 //! param "far" default=0 { lowpass "Music" 0 12000 1 220; volume "Music" 0 0 1 -6 }
 //! sound "click" "click.wav" bus="SFX" gain=-3
+//! sound "step" "step.wav" near=1 far=30   // played at a position: full volume up to near, silent at far
 //! cue "battle" bpm=184 bus="Music" { ... stinger "win" "win.wav" bus="SFX" }
 //! ```
 //!
@@ -167,6 +168,10 @@ pub struct Sound {
     pub file: PathBuf,
     pub bus: usize,
     pub gain_db: f32,
+    /// Distance attenuation for positioned plays (REQ-AMB-005): full volume up to `near`, falling linearly to
+    /// silence at `far`; none without `far`.
+    pub near: f32,
+    pub far: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -404,7 +409,7 @@ impl Parser<'_> {
                     pr.params.push(ProjectParam { name, default, targets });
                 }
                 "sound" => {
-                    self.allow(n, &["gain", "bus"])?;
+                    self.allow(n, &["gain", "bus", "near", "far"])?;
                     let name = self.arg_str(n, 0)?.to_string();
                     if pr.sound(&name).is_some() {
                         return self.err(n, format!("sound \"{name}\" is defined twice"));
@@ -413,7 +418,18 @@ impl Parser<'_> {
                         Some(v) => self.bus_ref(&pr, n, v)?,
                         None => pr.master(),
                     };
-                    pr.sounds.push(Sound { name, file: self.dir.join(self.arg_str(n, 1)?), bus, gain_db: self.gain(n)? });
+                    let near = match n.get("near") {
+                        Some(v) => self.num(n, v, "near")? as f32,
+                        None => 1.0,
+                    };
+                    let far = match n.get("far") {
+                        Some(v) => Some(self.num(n, v, "far")? as f32),
+                        None => None,
+                    };
+                    if near < 0.0 || far.is_some_and(|f| f <= near) {
+                        return self.err(n, "need 0 <= near < far");
+                    }
+                    pr.sounds.push(Sound { name, file: self.dir.join(self.arg_str(n, 1)?), bus, gain_db: self.gain(n)?, near, far });
                 }
                 "cue" => {
                     let cue = self.cue(n, &pr)?;

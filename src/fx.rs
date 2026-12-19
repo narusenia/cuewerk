@@ -233,6 +233,22 @@ fn goertzel(x: &[f32], k: usize, n: usize) -> f32 {
     (s1 * s1 + s2 * s2 - c * s1 * s2).max(0.0).sqrt()
 }
 
+/// Left and right gains for a sound at `source` heard from `listener`, whose right-hand direction is `right`
+/// (REQ-AMB-005, ADR-0011): constant-power pan by the side (-3 dB each side when straight ahead), times a
+/// linear distance fade from 1 at `near` to 0 at `far` (no fade without `far`).
+pub fn positional(source: [f32; 3], listener: [f32; 3], right: [f32; 3], near: f32, far: Option<f32>) -> [f32; 2] {
+    let d = [source[0] - listener[0], source[1] - listener[1], source[2] - listener[2]];
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let rlen = (right[0] * right[0] + right[1] * right[1] + right[2] * right[2]).sqrt();
+    let side = if dist > 1e-6 && rlen > 1e-6 { ((d[0] * right[0] + d[1] * right[1] + d[2] * right[2]) / (dist * rlen)).clamp(-1.0, 1.0) } else { 0.0 };
+    let fade = match far {
+        Some(far) => (1.0 - (dist - near) / (far - near)).clamp(0.0, 1.0),
+        None => 1.0,
+    };
+    let angle = (side + 1.0) * std::f32::consts::FRAC_PI_4;
+    [angle.cos() * fade, angle.sin() * fade]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,5 +298,20 @@ mod tests {
         r.process(&mut buf);
         let tail = buf[24000..26000].iter().fold(0.0f32, |m, v| m.max(v.abs()));
         assert!(tail > 1e-4, "{tail}");
+    }
+
+    #[test]
+    fn positional_pans_by_side_and_fades_by_distance() {
+        let (o, r) = ([0.0; 3], [1.0, 0.0, 0.0]);
+        let g = |src: [f32; 3]| positional(src, o, r, 1.0, Some(11.0));
+        let [l, rr] = g([0.0, 0.0, 1.0]);
+        assert!((l - rr).abs() < 1e-6 && (l - 0.5f32.sqrt()).abs() < 1e-6, "ahead: equal, -3 dB");
+        let [l, rr] = g([1.0, 0.0, 0.0]);
+        assert!(l.abs() < 1e-6 && (rr - 1.0).abs() < 1e-6, "right side: right only");
+        let [l, rr] = g([-1.0, 0.0, 0.0]);
+        assert!((l - 1.0).abs() < 1e-6 && rr.abs() < 1e-6, "left side: left only");
+        assert!((g([-6.0, 0.0, 0.0])[0] - 0.5).abs() < 1e-6, "halfway from near to far: half");
+        assert_eq!(g([-20.0, 0.0, 0.0]), [0.0, 0.0], "past far: silent");
+        assert!((positional([-50.0, 0.0, 0.0], o, r, 1.0, None)[0] - 1.0).abs() < 1e-6, "no far: no fade");
     }
 }

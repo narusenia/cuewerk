@@ -228,6 +228,17 @@ namespace Cuewerk
             fixed (byte* p = b) return Check(NativeMethods.cw_play_sound(sys, p, b.Length));
         }
 
+        /// <summary>Plays a sound at a world position, panned and faded for the listener (see <see cref="SetListener"/>).</summary>
+        public bool PlaySoundAt(string sound, Vector3 position)
+        {
+            var b = Utf8(sound);
+            fixed (byte* p = b) return Check(NativeMethods.cw_play_sound_at(sys, p, b.Length, position.x, position.y, position.z));
+        }
+
+        /// <summary>Where the listener is and which way is its right, e.g. <c>SetListener(cam.position, cam.right)</c>.</summary>
+        public void SetListener(Vector3 position, Vector3 right) =>
+            NativeMethods.cw_set_listener(sys, position.x, position.y, position.z, right.x, right.y, right.z);
+
         public bool SetProjectParam(string param, float value)
         {
             var b = Utf8(param);

@@ -382,6 +382,26 @@ pub unsafe extern "C" fn cw_play_sound(sys: *mut CwSystem, name: *const u8, len:
     status(s, r)
 }
 
+/// Plays a project sound at (x, y, z), panned and faded for the listener (`cw_set_listener`).
+///
+/// # Safety
+/// `sys` from `cw_new`; `name` points to `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_play_sound_at(sys: *mut CwSystem, name: *const u8, len: i32, x: f32, y: f32, z: f32) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let r = s.ctl.play_sound_at(unsafe { text(name, len) }, [x, y, z]);
+    status(s, r)
+}
+
+/// Sets the listener's position and right-hand direction.
+///
+/// # Safety
+/// `sys` from `cw_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_set_listener(sys: *mut CwSystem, x: f32, y: f32, z: f32, right_x: f32, right_y: f32, right_z: f32) {
+    unsafe { self::sys(sys) }.ctl.set_listener([x, y, z], [right_x, right_y, right_z]);
+}
+
 /// Sets a project parameter (0 to 1).
 ///
 /// # Safety
