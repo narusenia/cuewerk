@@ -7,6 +7,7 @@ pub mod data;
 pub mod device;
 pub mod engine;
 pub mod fx;
+pub mod names;
 pub mod offline;
 pub mod pack;
 pub mod reload;

@@ -1,6 +1,8 @@
 //! `cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav` (REQ-TOOL-001)
 //! `cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]` (REQ-TOOL-002)
 //! `cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]`: how closely the heard-time clock follows real time.
+//! `cuewerk check <file.kdl|.cwp> [--gdscript OUT.gd] [--csharp OUT.cs] [--class NAME]` (REQ-TOOL-003, REQ-DATA-004):
+//! loads everything the project names and writes name constants for game code.
 //! `cuewerk pack <file.kdl> -o OUT.cwp [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]`
 //! (REQ-DATA-005): the release file. A key file holds 32 bytes, raw or as 64 hex digits.
 
@@ -18,6 +20,7 @@ use cuewerk::{EventKind, engine, offline};
 const USAGE: &str = "usage: cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav
        cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]
        cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]
+       cuewerk check <file.kdl|.cwp> [--gdscript OUT.gd] [--csharp OUT.cs] [--class NAME]
        cuewerk pack <file.kdl> -o OUT.cwp [--codec vorbis|flac] [--quality Q] [--encrypt none|light|key] [--key-file F]";
 
 fn main() -> ExitCode {
@@ -37,6 +40,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         Some("play") => return play(it.collect()),
         Some("latency") => return latency(it.collect()),
         Some("pack") => return pack(it.collect()),
+        Some("check") => return check(it.collect()),
         _ => return Err(USAGE.into()),
     }
     let (mut file, mut cue, mut ops, mut out) = (None, None, None, None);
@@ -185,6 +189,38 @@ fn play(args: Vec<String>) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn check(args: Vec<String>) -> Result<(), String> {
+    let (mut file, mut gd, mut cs, mut class) = (None::<PathBuf>, None::<PathBuf>, None::<PathBuf>, None::<String>);
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().ok_or_else(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--gdscript" => gd = Some(PathBuf::from(val()?)),
+            "--csharp" => cs = Some(PathBuf::from(val()?)),
+            "--class" => class = Some(val()?),
+            _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),
+            _ => return Err(format!("unknown argument {a}\n{USAGE}")),
+        }
+    }
+    let file = file.ok_or(USAGE)?;
+    // Loading checks every name and opens every file, as a game would.
+    // shortcut: decodes short files fully (and resamples to 48 kHz); fine for checks, slow for huge projects.
+    let lib = Library::new(48000);
+    let project = engine::load_project(&lib, &file).map_err(|e| e.to_string())?;
+    let source = file.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    if let Some(out) = gd {
+        let text = cuewerk::names::gdscript(&project.def, &source)?;
+        std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    if let Some(out) = cs {
+        let class = class.unwrap_or_else(|| cuewerk::names::pascal(&file.file_stem().unwrap_or_default().to_string_lossy()));
+        let text = cuewerk::names::csharp(&project.def, &source, &class)?;
+        std::fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    println!("{}: ok, {} cues, {} files", file.display(), project.def.cues.len(), project.def.files().len());
+    Ok(())
 }
 
 fn pack(args: Vec<String>) -> Result<(), String> {
