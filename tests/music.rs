@@ -1,0 +1,263 @@
+//! Acceptance tests for v0.1: offline renders checked to the sample.
+//! Parts are constant (DC) signals with distinct levels, so the level at each frame says what is playing.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use cuewerk::clip::Library;
+use cuewerk::engine::{self, EventKind, LoadedCue};
+use cuewerk::offline::{self, parse_ops};
+
+const RATE: u32 = 8000;
+/// 120 BPM at 8 kHz: 4000 frames a beat, 16000 a bar.
+const BEAT: usize = 4000;
+const BAR: usize = 16000;
+
+fn wav(dir: &Path, name: &str, frames: usize, level: f32) {
+    offline::write_wav(&dir.join(name), RATE, &vec![level; frames * 2]).unwrap();
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    lib: Library,
+    cue: Arc<LoadedCue>,
+}
+
+/// intro (1 bar, 0.1) → loop (`loop_bars`, drums 0.2 + bass 0.4) → loop ...; outro (1 bar, 0.8) on request.
+fn fixture(loop_bars: usize, extra: &str) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(d, "intro.wav", BAR, 0.1);
+    wav(d, "drums.wav", BAR * loop_bars, 0.2);
+    wav(d, "bass.wav", BAR * loop_bars, 0.4);
+    wav(d, "outro.wav", BAR, 0.8);
+    wav(d, "hit.wav", 100, 0.05);
+    let kdl = format!(
+        r#"cuewerk 1
+cue "t" bpm=120 meter=4 {{
+    section "intro" next="loop" {{ part "all" "intro.wav" }}
+    section "loop" next="loop" {{
+        part "drums" "drums.wav"
+        part "bass" "bass.wav"
+        marker "half" bar=1
+    }}
+    section "outro" {{ part "end" "outro.wav" }}
+    stinger "hit" "hit.wav"
+    {extra}
+}}"#
+    );
+    std::fs::write(d.join("t.kdl"), kdl).unwrap();
+    let lib = Library::new(RATE);
+    let cue = engine::load_file(&lib, &d.join("t.kdl")).unwrap().remove(0);
+    Fixture { _dir: dir, lib, cue }
+}
+
+fn render(f: &Fixture, ops: &str, secs: f64) -> offline::Render {
+    offline::render(&f.lib, &f.cue, &parse_ops(ops).unwrap(), secs).unwrap()
+}
+
+/// Left channel level at a frame.
+fn at(r: &offline::Render, frame: usize) -> f32 {
+    r.audio[frame * 2]
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-5
+}
+
+/// REQ-MUSIC-002: intro → loop → loop → outro with no gap and no overlap, like rhythema's play_outro.
+#[test]
+fn intro_loop_outro_is_gapless() {
+    let f = fixture(2, "");
+    let r = render(&f, "0 go_after outro 5", 60.0);
+    // intro bar 0, loop bars 1-2 and 3-4, outro bar 5, then the cue ends.
+    assert_eq!(r.audio.len(), 6 * BAR * 2);
+    let expect = |frame: usize| match frame / BAR {
+        0 => 0.1,
+        1..=4 => 0.6,
+        _ => 0.8,
+    };
+    for frame in 0..6 * BAR {
+        assert!(close(at(&r, frame), expect(frame)), "frame {frame}: {}", at(&r, frame));
+    }
+    let scheduled: Vec<_> = r.events.iter().filter_map(|e| match e.kind {
+        EventKind::Scheduled { section, bar } => Some((section, bar, e.song)),
+        _ => None,
+    }).collect();
+    assert_eq!(scheduled, [(2, 5, 5 * BAR as u64)]);
+}
+
+/// REQ-MUSIC-001 / REQ-CORE-001: each timing switches on its exact frame.
+#[test]
+fn five_timings_land_on_their_frames() {
+    // Asked 1.5 beats into the loop (frame 22000); the loop is 4 bars from frame 16000.
+    for (timing, expect) in [("now", 22000), ("beat", 24000), ("bar", 32000), ("every:2", 48000), ("end", 80000)] {
+        let f = fixture(4, "");
+        let r = render(&f, &format!("2.75 go outro {timing}"), 30.0);
+        assert!(close(at(&r, expect - 1), 0.6), "{timing}: before");
+        assert!(close(at(&r, expect), 0.8), "{timing}: at {expect} got {}", at(&r, expect));
+        assert_eq!(r.audio.len() / 2, expect + BAR, "{timing}: outro plays whole");
+    }
+}
+
+/// REQ-MUSIC-001: a crossfade fades the old section out and the new one in over the given beats.
+#[test]
+fn crossfade_over_beats() {
+    let f = fixture(4, "");
+    let r = render(&f, "2.75 go outro bar fade=1", 30.0);
+    assert!(close(at(&r, 32000), 0.6));
+    assert!(close(at(&r, 32000 + BEAT / 2), 0.6 * 0.5 + 0.8 * 0.5));
+    assert!(close(at(&r, 32000 + BEAT), 0.8));
+}
+
+/// REQ-CORE-002: beat, bar, section and marker events carry exact frames, also at a tempo with fractional beats.
+#[test]
+fn beat_events_are_exact() {
+    let f = fixture(2, "");
+    let r = render(&f, "0 go_after outro 3", 60.0);
+    let beats: Vec<_> = r.events.iter().filter_map(|e| match e.kind {
+        EventKind::Beat(b) => Some((b, e.frame)),
+        _ => None,
+    }).collect();
+    assert_eq!(beats.len(), 16);
+    for (i, (b, frame)) in beats.iter().enumerate() {
+        assert_eq!((*b, *frame), (i as i64, (i * BEAT) as u64));
+    }
+    let markers: Vec<_> = r.events.iter().filter(|e| matches!(e.kind, EventKind::Marker { .. })).map(|e| e.frame).collect();
+    assert_eq!(markers, [2 * BAR as u64]);
+
+    // 184 BPM: 2608.695... frames a beat.
+    let dir = tempfile::tempdir().unwrap();
+    let spb = RATE as f64 * 60.0 / 184.0;
+    let bar_len = (spb * 4.0 * 3.0).round() as usize;
+    wav(dir.path(), "l.wav", bar_len, 0.5);
+    std::fs::write(dir.path().join("f.kdl"), r#"cuewerk 1
+cue "f" bpm=184 { section "l" next="l" { part "a" "l.wav" } }"#).unwrap();
+    let lib = Library::new(RATE);
+    let cue = engine::load_file(&lib, &dir.path().join("f.kdl")).unwrap().remove(0);
+    let r = offline::render(&lib, &cue, &[], 2.0 * bar_len as f64 / RATE as f64).unwrap();
+    let beats: Vec<_> = r.events.iter().filter_map(|e| match e.kind {
+        EventKind::Beat(b) => Some((b, e.frame)),
+        _ => None,
+    }).collect();
+    assert_eq!(beats.len(), 24);
+    for (b, frame) in beats {
+        let (lap, k) = (b / 12, b % 12);
+        assert_eq!(frame, lap as u64 * bar_len as u64 + (k as f64 * spb).round() as u64, "beat {b}");
+    }
+}
+
+/// REQ-MUSIC-003: a state fades parts in and out from the next bar head.
+#[test]
+fn state_switches_parts_at_bar() {
+    let f = fixture(4, r#"state "calm" parts="drums" fade=1
+    state "full" parts="drums,bass""#);
+    let r = render(&f, "2.75 state calm", 30.0);
+    assert!(close(at(&r, 31999), 0.6));
+    assert!(close(at(&r, 32000), 0.6));
+    assert!(close(at(&r, 32000 + BEAT / 2), 0.4));
+    assert!(close(at(&r, 32000 + BEAT), 0.2));
+    let r = render(&f, "2.75 state calm\n4.5 state full", 30.0);
+    assert!(close(at(&r, 47999), 0.2));
+    assert!(close(at(&r, 48000), 0.6));
+}
+
+/// REQ-MUSIC-004: a parameter maps through its curve to a part's volume.
+#[test]
+fn param_curve_sets_volume() {
+    let f = fixture(2, r#"param "danger" default=0 { volume "bass" 0 -80 1 0 }"#);
+    let r = render(&f, "2.0 param danger 1\n3.0 param danger 0.5", 6.0);
+    assert!(close(at(&r, BAR + 10), 0.6), "danger 1 brings the bass in: got {}", at(&r, BAR + 10));
+    assert!(close(at(&r, 3 * RATE as usize - 1), 0.6));
+    assert!(close(at(&r, 3 * RATE as usize), 0.2 + 0.4 * 0.01));
+}
+
+/// REQ-MUSIC-005: a stinger starts on the exact frame of the next beat.
+#[test]
+fn stinger_on_beat() {
+    let f = fixture(2, "");
+    let r = render(&f, "1.1 stinger hit beat", 4.0);
+    assert!(close(at(&r, 3 * BEAT - 1), 0.1));
+    assert!(close(at(&r, 3 * BEAT), 0.15));
+    assert!(close(at(&r, 3 * BEAT + 99), 0.15));
+    assert!(close(at(&r, 3 * BEAT + 100), 0.1));
+}
+
+/// REQ-MUSIC-006: duck, seek and at_bar called from code.
+#[test]
+fn direct_calls() {
+    let f = fixture(2, "");
+    let r = render(&f, "bar:1 duck 6 1 1 now", 4.0);
+    let g = 10f32.powf(-6.0 / 20.0);
+    assert!(close(at(&r, BAR - 1), 0.1));
+    assert!(close(at(&r, BAR), 0.6 * g));
+    assert!(close(at(&r, BAR + BEAT - 1), 0.6 * g));
+    assert!(close(at(&r, BAR + 2 * BEAT), 0.6));
+
+    // Skip the intro like rhythema's skip_to: song time jumps to bar 1 and beats count from 4.
+    let r = render(&f, "0 seek 2.0", 2.0);
+    assert!(close(at(&r, 0), 0.6));
+    let first_beat = r.events.iter().find_map(|e| match e.kind {
+        EventKind::Beat(b) => Some((b, e.frame, e.song)),
+        _ => None,
+    });
+    assert_eq!(first_beat, Some((4, 0, BAR as u64)));
+
+    // at_bar: due exactly at the bar head; a past bar is due at once.
+    let (mut eng, mut ctl) = engine::new(RATE);
+    let id = ctl.play(&f.cue).unwrap();
+    ctl.at_bar(id, 2, 7).unwrap();
+    let mut buf = vec![0.0; 1000 * 2];
+    let mut due = vec![];
+    for _ in 0..40 {
+        eng.render(&mut buf);
+        due.extend(ctl.poll().into_iter().filter(|e| matches!(e.kind, EventKind::Due(_))));
+    }
+    assert_eq!(due.iter().map(|e| (e.kind, e.frame)).collect::<Vec<_>>(), [(EventKind::Due(7), 2 * BAR as u64)]);
+    ctl.at_bar(id, 1, 8).unwrap();
+    eng.render(&mut buf);
+    let late: Vec<_> = ctl.poll().into_iter().filter(|e| matches!(e.kind, EventKind::Due(_))).collect();
+    assert_eq!(late.len(), 1);
+    assert!(ctl.set_state(id, "nope").is_err(), "unknown names are errors (REQ-DATA-004)");
+}
+
+/// REQ-TOOL-001: the same inputs give the same audio.
+#[test]
+fn render_is_deterministic() {
+    let f = fixture(2, r#"param "danger" default=0 { lowpass 0 8000 1 300 }"#);
+    let ops = "1.0 param danger 0.7\nbar:2 stinger hit\n0 go_after outro 3";
+    let a = render(&f, ops, 30.0);
+    let b = render(&f, ops, 30.0);
+    assert!(a.audio == b.audio && !a.audio.is_empty());
+}
+
+/// Done-when check for v0.1 on rhythema's real song: intro, loop and outro join sample for sample.
+/// Run with RHYTHEMA_DIR=<rhythema checkout> cargo test -- --ignored
+#[test]
+#[ignore]
+fn rhythema_static_skyline_is_gapless() {
+    let root = std::env::var("RHYTHEMA_DIR").expect("set RHYTHEMA_DIR");
+    let dir = Path::new(&root).join("assets/music/static_skyline_128");
+    let tmp = tempfile::tempdir().unwrap();
+    let kdl = tmp.path().join("skyline.kdl");
+    let f = |name: &str| dir.join(format!("static_skyline_128_{name}.wav")).display().to_string();
+    std::fs::write(&kdl, format!(r#"cuewerk 1
+cue "static_skyline_128" bpm=128 meter=4 {{
+    section "intro" next="loop" {{ part "all" "{}" }}
+    section "loop" next="loop" {{ part "all" "{}" }}
+    section "outro" {{ part "all" "{}" }}
+}}"#, f("intro"), f("loop"), f("outro"))).unwrap();
+    let lib = Library::new(44100);
+    let cue = engine::load_file(&lib, &kdl).unwrap().remove(0);
+    // Intro 4 bars, loop 40 bars twice, outro from bar 84.
+    let r = offline::render(&lib, &cue, &parse_ops("0 go_after outro 84").unwrap(), 400.0).unwrap();
+    let mut expect = vec![];
+    for name in ["intro", "loop", "loop", "outro"] {
+        let mut l = Library::new(44100);
+        l.stream_over_secs = f64::MAX;
+        let cuewerk::clip::Clip::Memory(d) = l.open(&dir.join(format!("static_skyline_128_{name}.wav"))).unwrap() else { panic!() };
+        expect.extend_from_slice(&d);
+    }
+    assert_eq!(r.audio.len(), expect.len());
+    assert!(r.audio == expect, "first difference at frame {}", r.audio.iter().zip(&expect).position(|(a, b)| a != b).unwrap() / 2);
+}

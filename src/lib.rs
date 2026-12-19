@@ -4,6 +4,7 @@ pub mod clip;
 pub mod clock;
 pub mod data;
 pub mod engine;
+pub mod offline;
 
 pub use clock::calibration_offset;
 pub use data::{LoadError, Timing};
