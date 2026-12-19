@@ -1,6 +1,6 @@
 //! `cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav` (REQ-TOOL-001)
-//! `cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--tap SOUND]` (REQ-TOOL-002)
-//! `cuewerk latency [--buffer FRAMES] [--secs SECS]`: how closely the heard-time clock follows real time.
+//! `cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]` (REQ-TOOL-002)
+//! `cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]`: how closely the heard-time clock follows real time.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -14,8 +14,8 @@ use cuewerk::device::Device;
 use cuewerk::{EventKind, engine, offline};
 
 const USAGE: &str = "usage: cuewerk render <file.kdl> [--cue NAME] [--ops FILE] [--length SECS] [--rate HZ] -o OUT.wav
-       cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--tap SOUND]
-       cuewerk latency [--buffer FRAMES] [--secs SECS]";
+       cuewerk play <file.kdl> [--cue NAME] [--buffer FRAMES] [--exclusive] [--tap SOUND]
+       cuewerk latency [--buffer FRAMES] [--exclusive] [--secs SECS]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -74,12 +74,13 @@ fn run(args: Vec<String>) -> Result<(), String> {
 /// (`state calm`, `go outro bar`, `param intensity 0.8`, `sound hit`); `q` quits. With `--tap SOUND`, an empty
 /// line plays that sound, to hear how fast a hit sound answers.
 fn play(args: Vec<String>) -> Result<(), String> {
-    let (mut file, mut cue, mut tap, mut buffer) = (None, None, None, 0);
+    let (mut file, mut cue, mut tap, mut buffer, mut exclusive) = (None, None, None, 0, false);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--cue" => cue = Some(it.next().ok_or("--cue needs a value")?),
             "--tap" => tap = Some(it.next().ok_or("--tap needs a value")?),
+            "--exclusive" => exclusive = true,
             "--buffer" => buffer = it.next().and_then(|v| v.parse().ok()).ok_or("bad --buffer")?,
             _ if file.is_none() && !a.starts_with('-') => file = Some(PathBuf::from(a)),
             _ => return Err(format!("unknown argument {a}\n{USAGE}")),
@@ -88,6 +89,7 @@ fn play(args: Vec<String>) -> Result<(), String> {
     let file = file.ok_or(USAGE)?;
     let mut device = Device::default_output()?;
     device.set_buffer_frames(buffer);
+    device.set_exclusive(exclusive);
     let (rate, channels) = (device.rate(), device.channels());
     let lib = Arc::new(Library::new(rate));
     let _worker = lib.spawn_worker();
@@ -101,6 +103,9 @@ fn play(args: Vec<String>) -> Result<(), String> {
     ctl.set_project(&project).map_err(|e| e.to_string())?;
     let id = ctl.play(&cue).map_err(|e| e.to_string())?;
     let output = device.start(engine)?;
+    if let Some(why) = output.exclusive_error() {
+        eprintln!("exclusive mode not used: {why}");
+    }
 
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -167,20 +172,27 @@ fn play(args: Vec<String>) -> Result<(), String> {
 /// Plays silence for a while and compares the heard-time clock with the OS clock: the spread is the error a
 /// hit judged on `heard_time()` picks up from the clock itself.
 fn latency(args: Vec<String>) -> Result<(), String> {
-    let (mut buffer, mut secs) = (0, 5.0);
+    let (mut buffer, mut secs, mut exclusive) = (0, 5.0, false);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--buffer" => buffer = it.next().and_then(|v| v.parse().ok()).ok_or("bad --buffer")?,
             "--secs" => secs = it.next().and_then(|v| v.parse().ok()).ok_or("bad --secs")?,
+            "--exclusive" => exclusive = true,
             _ => return Err(format!("unknown argument {a}\n{USAGE}")),
         }
     }
     let mut device = Device::default_output()?;
     let asked = device.set_buffer_frames(buffer);
+    device.set_exclusive(exclusive);
+    // Exclusive mode takes the frames as asked; the shared range does not apply.
+    let asked = if exclusive { buffer } else { asked };
     let rate = device.rate();
     let (engine, mut ctl) = engine::new(rate);
     let output = device.start(engine)?;
+    if let Some(why) = output.exclusive_error() {
+        println!("exclusive mode not used: {why}");
+    }
     std::thread::sleep(Duration::from_millis(500)); // let the stream settle
     let start = std::time::Instant::now();
     let mut samples = vec![];
@@ -198,7 +210,8 @@ fn latency(args: Vec<String>) -> Result<(), String> {
     let rms = (spread.iter().map(|e| e * e).sum::<f64>() / spread.len() as f64).sqrt();
     let pct = |p: f64| abs[((abs.len() - 1) as f64 * p) as usize] * 1000.0;
     println!(
-        "device: {rate} Hz, {} frames a callback ({}), reported latency {:.1} ms{}",
+        "device: {rate} Hz{}, {} frames a callback ({}), reported latency {:.1} ms{}",
+        if output.exclusive() { ", exclusive" } else { "" },
         output.callback_frames(),
         if asked == 0 { "OS default".into() } else { format!("asked {asked}") },
         output.latency() * 1000.0,

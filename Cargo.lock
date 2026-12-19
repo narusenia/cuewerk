@@ -201,6 +201,7 @@ dependencies = [
  "rubato",
  "symphonia",
  "tempfile",
+ "windows",
 ]
 
 [[package]]

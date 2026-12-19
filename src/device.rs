@@ -8,16 +8,29 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::engine::Engine;
 
+#[cfg(windows)]
+mod exclusive;
+
 /// The default output device and the f32 config cuewerk will open it with.
 pub struct Device {
     device: cpal::Device,
     config: cpal::StreamConfig,
     buffers: cpal::SupportedBufferSize,
+    exclusive: bool,
+    /// Frames asked for, before clamping to the shared-mode range (exclusive mode has its own).
+    asked_frames: u32,
+}
+
+enum Backend {
+    Cpal(#[allow(dead_code)] cpal::Stream),
+    #[cfg(windows)]
+    Exclusive(#[allow(dead_code)] exclusive::Stream),
 }
 
 /// A running output stream; dropping it stops the sound.
 pub struct Output {
-    _stream: cpal::Stream,
+    _stream: Backend,
+    exclusive_error: Option<String>,
     latency: Arc<AtomicU64>,
     frames: Arc<AtomicU64>,
     failed: Arc<AtomicBool>,
@@ -40,12 +53,13 @@ impl Device {
                 .find_map(|c| c.try_with_sample_rate(default.sample_rate()))
                 .ok_or("the output device has no 32-bit float format")?
         };
-        Ok(Device { device, buffers: *config.buffer_size(), config: config.config() })
+        Ok(Device { device, buffers: *config.buffer_size(), config: config.config(), exclusive: false, asked_frames: 0 })
     }
 
     /// Asks for `frames` per callback (smaller is lower latency, but risks dropouts), clamped to what the device
     /// reports; 0 keeps the OS default. Returns the frames that will be asked for, or 0 for the default.
     pub fn set_buffer_frames(&mut self, frames: u32) -> u32 {
+        self.asked_frames = frames;
         let frames = match self.buffers {
             _ if frames == 0 => 0,
             cpal::SupportedBufferSize::Range { min, max } => frames.clamp(min, max),
@@ -53,6 +67,12 @@ impl Device {
         };
         self.config.buffer_size = if frames == 0 { cpal::BufferSize::Default } else { cpal::BufferSize::Fixed(frames) };
         frames
+    }
+
+    /// On Windows, ask for WASAPI exclusive mode (REQ-CORE-008): lower latency, while other applications' sound
+    /// is held off. Falls back to shared mode if the device refuses; elsewhere it does nothing.
+    pub fn set_exclusive(&mut self, on: bool) {
+        self.exclusive = on;
     }
 
     /// The rate to create the engine with.
@@ -65,10 +85,32 @@ impl Device {
     }
 
     /// Starts rendering `engine` (made at `rate()`) on the device's audio thread.
-    pub fn start(self, mut engine: Engine) -> Result<Output, String> {
+    pub fn start(self, engine: Engine) -> Result<Output, String> {
         let latency = Arc::new(AtomicU64::new(0f64.to_bits()));
         let frames = Arc::new(AtomicU64::new(0));
         let failed = Arc::new(AtomicBool::new(false));
+        #[allow(unused_mut)]
+        let (mut engine, mut exclusive_error) = (engine, None);
+        #[cfg(windows)]
+        if self.exclusive {
+            let want = self.asked_frames;
+            let report = exclusive::Report { latency: Arc::clone(&latency), frames: Arc::clone(&frames), failed: Arc::clone(&failed) };
+            match exclusive::start(engine, self.config.sample_rate, want, report).map_err(|e| *e) {
+                Ok(stream) => {
+                    let realtime_denied = Arc::new(AtomicBool::new(false));
+                    return Ok(Output { _stream: Backend::Exclusive(stream), exclusive_error: None, latency, frames, failed, realtime_denied });
+                }
+                Err((Some(e), why)) => {
+                    engine = e;
+                    exclusive_error = Some(why);
+                }
+                Err((None, why)) => return Err(why),
+            }
+        }
+        #[cfg(not(windows))]
+        if self.exclusive {
+            exclusive_error = Some("exclusive mode is only on Windows".into());
+        }
         let realtime_denied = Arc::new(AtomicBool::new(false));
         let channels = self.config.channels as usize;
         let (lat, fr, fail, denied) = (Arc::clone(&latency), Arc::clone(&frames), Arc::clone(&failed), Arc::clone(&realtime_denied));
@@ -91,7 +133,7 @@ impl Device {
             )
             .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Output { _stream: stream, latency, frames, failed, realtime_denied })
+        Ok(Output { _stream: Backend::Cpal(stream), exclusive_error, latency, frames, failed, realtime_denied })
     }
 }
 
@@ -100,6 +142,19 @@ impl Output {
     /// (0 until the first callback). Set it as the clock's `output_latency`.
     pub fn latency(&self) -> f64 {
         f64::from_bits(self.latency.load(Ordering::Relaxed))
+    }
+
+    /// Whether the device plays in exclusive mode.
+    pub fn exclusive(&self) -> bool {
+        #[cfg(windows)]
+        return matches!(self._stream, Backend::Exclusive(_));
+        #[cfg(not(windows))]
+        false
+    }
+
+    /// Why exclusive mode was asked for but not used.
+    pub fn exclusive_error(&self) -> Option<&str> {
+        self.exclusive_error.as_deref()
     }
 
     /// Frames in the last callback (0 until the first).

@@ -15,7 +15,11 @@ symphonia = { version = "0.6.1", features = ["wav", "flac", "pcm"] }
 [features]
 default = ["device"]
 # Device output through cpal (REQ-CORE-006); on Linux it needs the ALSA development files.
-device = ["dep:cpal"]
+device = ["dep:cpal", "dep:windows"]
+
+[target.'cfg(windows)'.dependencies]
+# WASAPI exclusive mode (REQ-CORE-008), which cpal does not offer.
+windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant"] }
 
 [[bin]]
 name = "cuewerk"
