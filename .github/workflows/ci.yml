@@ -15,3 +15,48 @@ jobs:
       # rustup reads rust-toolchain.toml and installs the pinned version.
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  # Native libraries for the Unity package (REQ-BIND-003, 004), laid out as unity/Plugins.
+  unity-plugins:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: apple
+          - os: ubuntu-latest
+            name: linux-android
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.name == 'apple'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios
+          cargo build --release -p cuewerk-ffi --target aarch64-apple-darwin
+          cargo build --release -p cuewerk-ffi --target x86_64-apple-darwin
+          cargo build --release -p cuewerk-ffi --target aarch64-apple-ios
+          mkdir -p out/Plugins/macOS out/Plugins/iOS
+          lipo -create -output out/Plugins/macOS/libcuewerk_ffi.dylib target/{aarch64,x86_64}-apple-darwin/release/libcuewerk_ffi.dylib
+          cp target/aarch64-apple-ios/release/libcuewerk_ffi.a out/Plugins/iOS/
+      - if: matrix.name == 'linux-android'
+        run: |
+          sudo apt-get update && sudo apt-get install -y libasound2-dev
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --locked
+          cargo build --release -p cuewerk-ffi
+          # AAudio (cpal's Android backend) needs API level 26.
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o out/Plugins/Android build --release -p cuewerk-ffi
+          mkdir -p out/Plugins/Linux/x86_64
+          cp target/release/libcuewerk_ffi.so out/Plugins/Linux/x86_64/
+      - if: matrix.name == 'windows'
+        shell: bash
+        run: |
+          cargo build --release -p cuewerk-ffi
+          mkdir -p out/Plugins/Windows/x86_64
+          cp target/release/cuewerk_ffi.dll out/Plugins/Windows/x86_64/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity-plugins-${{ matrix.name }}
+          path: out/Plugins
