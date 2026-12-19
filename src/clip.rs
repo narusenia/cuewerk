@@ -169,6 +169,8 @@ impl StreamClip {
     }
 }
 
+type CacheKey = (std::time::SystemTime, u64, u64, u64);
+
 /// Loads clips at one sample rate and keeps streamed clips filled.
 pub struct Library {
     rate: u32,
@@ -181,8 +183,9 @@ pub struct Library {
     /// Open cwpacks; files under a pack's path are read from it (ADR-0016).
     packs: Mutex<Vec<Arc<Pack>>>,
     pack_key: Mutex<Option<[u8; 32]>>,
-    /// Opened files by path, with the modification time and size they had: a reload reuses unchanged ones.
-    cache: Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, Clip)>>,
+    /// Opened files by path, with the modification time, size and streaming settings they were opened with:
+    /// a reload reuses unchanged ones.
+    cache: Mutex<std::collections::HashMap<PathBuf, (CacheKey, Clip)>>,
 }
 
 impl Library {
@@ -226,20 +229,25 @@ impl Library {
     pub fn open(&self, path: &Path) -> Result<Clip, String> {
         let pack = self.pack_for(path);
         // Files in packs are not cached: a changed pack is opened afresh.
-        let stamp = if pack.is_none() { std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len()))) } else { None };
-        if let Some((time, len)) = stamp {
+        let key = match pack {
+            None => std::fs::metadata(path)
+                .ok()
+                .and_then(|m| Some((m.modified().ok()?, m.len(), self.stream_over_secs.to_bits(), self.head_secs.to_bits()))),
+            Some(_) => None,
+        };
+        if let Some(key) = key {
             let mut cache = self.cache.lock().unwrap();
             // Forget clips nothing else holds any more (from files a reload dropped).
-            cache.retain(|_, (_, _, c)| c.users() > 1);
-            if let Some((t, l, c)) = cache.get(path)
-                && (*t, *l) == (time, len)
+            cache.retain(|_, (_, c)| c.users() > 1);
+            if let Some((k, c)) = cache.get(path)
+                && *k == key
             {
                 return Ok(c.clone());
             }
         }
         let clip = self.open_fresh(path, pack)?;
-        if let Some((time, len)) = stamp {
-            self.cache.lock().unwrap().insert(path.to_path_buf(), (time, len, clip.clone()));
+        if let Some(key) = key {
+            self.cache.lock().unwrap().insert(path.to_path_buf(), (key, clip.clone()));
         }
         Ok(clip)
     }

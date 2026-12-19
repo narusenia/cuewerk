@@ -132,7 +132,7 @@ fn scheduled_switches_and_stingers_survive_a_reload() {
     // Both due at the next bar (frame 32000), then a save before it comes.
     ctl.go(id, "b", Some(cuewerk::Timing::Bar), 0.0).unwrap();
     ctl.stinger(id, "hit", cuewerk::Timing::Bar).unwrap();
-    eng.render(&mut vec![0.0; 2]);
+    eng.render(&mut [0.0; 2]);
     ctl.poll();
     std::fs::write(&path, kdl("hi.wav", extra)).unwrap();
     hr.check(&lib, &mut ctl).expect("a change").expect("loads");
