@@ -388,9 +388,22 @@ enum Command {
 /// sections, parts and params sits in the new one (matched by name on the game thread).
 struct Reload {
     player: Box<Player>,
+    maps: Maps,
+}
+
+/// Where each of the old cue's sections, parts, params, stingers and scatters sits in the new one.
+struct Maps {
     sections: Vec<Option<usize>>,
     parts: Vec<Option<usize>>,
     params: Vec<Option<usize>>,
+    stingers: Vec<Option<usize>>,
+    scatters: Vec<Option<usize>>,
+}
+
+impl Maps {
+    fn get(v: &[Option<usize>], i: usize) -> Option<usize> {
+        v.get(i).copied().flatten()
+    }
 }
 
 /// What the audio thread hands back to be freed on the game thread.
@@ -566,7 +579,7 @@ impl Engine {
             }
             Command::Reload(mut r) => {
                 if let Some(old) = self.players.iter_mut().find(|p| p.id == r.player.id) {
-                    r.player.take_over(old, &r.sections, &r.parts, &r.params);
+                    r.player.take_over(old, &r.maps);
                     std::mem::swap(old, &mut r.player);
                 }
                 // The old player (now in `r`) and the maps are freed on the game thread.
@@ -747,12 +760,15 @@ impl Controller {
         for id in ids {
             let old = Arc::clone(&self.cues[&id]);
             let Some(new) = project.cue(&old.def.name).cloned() else { continue };
-            let r = Reload {
-                player: Box::new(Player::new(id, Arc::clone(&new))),
+            let scatter = |c: &Cue, name: &str| c.scatters.iter().position(|s| c.parts[s.part] == name);
+            let maps = Maps {
                 sections: old.def.sections.iter().map(|s| new.def.section(&s.name)).collect(),
                 parts: old.def.parts.iter().map(|p| new.def.part(p)).collect(),
                 params: old.def.params.iter().map(|p| new.def.param(&p.name)).collect(),
+                stingers: old.def.stingers.iter().map(|s| new.def.stinger(&s.name)).collect(),
+                scatters: old.def.scatters.iter().map(|s| scatter(&new.def, &old.def.parts[s.part])).collect(),
             };
+            let r = Reload { player: Box::new(Player::new(id, Arc::clone(&new))), maps };
             self.send(Command::Reload(Box::new(r)))?;
             self.cues.insert(id, new);
         }
@@ -1002,20 +1018,20 @@ impl Player {
     }
 
     /// Takes over `old`'s place for hot reload: song position, section (mapped by name; its place in it kept,
-    /// or ending now if the new one is shorter), part gains and param values. Real-time safe.
-    // shortcut: scheduled actions, a pending go, playing stingers and an outgoing crossfade are dropped on reload.
-    fn take_over(&mut self, old: &Player, sections: &[Option<usize>], parts: &[Option<usize>], params: &[Option<usize>]) {
+    /// or ending now if the new one is shorter), an outgoing crossfade, part gains, param values, what was
+    /// scheduled (switches, part fades, ducking, stingers, bar tokens) and playing stingers and scatters, each
+    /// kept when the new cue still has what it names. Real-time safe: every list was preallocated to its cap.
+    fn take_over(&mut self, old: &Player, m: &Maps) {
         self.pos = old.pos;
-        let mut rng = old.rng;
-        self.seed(rng.0);
-        rng.next();
-        self.rng = rng;
         self.started = old.started;
         self.ended = old.ended;
-        let offset = old.pos.saturating_sub(old.cur.start);
-        match sections.get(old.cur.section).copied().flatten() {
+        let inst = |i: Inst, s: usize, cue: &LoadedCue| {
+            let offset = old.pos.saturating_sub(i.start);
+            Inst { section: s, start: old.pos - offset.min(cue.sections[s].len), fade: i.fade }
+        };
+        match Maps::get(&m.sections, old.cur.section) {
             Some(s) => {
-                self.cur = Inst { section: s, start: old.pos - offset.min(self.cue.sections[s].len), fade: None };
+                self.cur = inst(old.cur, s, &self.cue);
                 self.base = old.base;
                 self.next_beat = old.next_beat;
             }
@@ -1026,14 +1042,51 @@ impl Player {
                 self.next_beat = 0;
             }
         }
-        for (i, m) in parts.iter().enumerate() {
-            if let (Some(j), Some(r)) = (m, old.part.get(i)) {
-                self.part[*j] = *r;
+        self.out = old.out.and_then(|o| Maps::get(&m.sections, o.section).map(|s| inst(o, s, &self.cue)));
+        self.go = old.go.and_then(|(s, t, f)| Some((Maps::get(&m.sections, s)?, t, f)));
+        self.deferred_go = old.deferred_go.and_then(|(s, at, b)| Some((Maps::get(&m.sections, s)?, at, b)));
+        for (i, r) in old.part.iter().enumerate() {
+            if let Some(j) = Maps::get(&m.parts, i) {
+                self.part[j] = *r;
             }
         }
-        for (i, m) in params.iter().enumerate() {
-            if let (Some(j), Some(v)) = (m, old.param_values.get(i)) {
-                self.param_values[*j] = *v;
+        for (i, v) in old.param_values.iter().enumerate() {
+            if let Some(j) = Maps::get(&m.params, i) {
+                self.param_values[j] = *v;
+            }
+        }
+        for &(t, a) in &old.sched {
+            let a = match a {
+                Action::Part { part, on, len } => Maps::get(&m.parts, part).map(|part| Action::Part { part, on, len }),
+                Action::Duck(d) => Some(Action::Duck(d)),
+                Action::Stinger(i) => Maps::get(&m.stingers, i).map(Action::Stinger),
+                Action::Scatter(i) => Maps::get(&m.scatters, i).map(Action::Scatter),
+            };
+            if let Some(a) = a {
+                self.schedule(t, a);
+            }
+        }
+        self.at_bars.extend(old.at_bars.iter().copied().take(SCHED_CAP));
+        self.duck = old.duck;
+        for v in &old.stingers {
+            if let Some(idx) = Maps::get(&m.stingers, v.idx) {
+                self.stingers.push(StingerVoice { idx, start: v.start });
+            }
+        }
+        self.rng = old.rng;
+        for i in 0..self.scatter_next.len() {
+            self.scatter_next[i] = old.pos + self.rng.range(self.cue.scatters[i].interval).round().max(1.0) as u64;
+        }
+        for (i, &t) in old.scatter_next.iter().enumerate() {
+            if let Some(j) = Maps::get(&m.scatters, i) {
+                self.scatter_next[j] = t;
+            }
+        }
+        for v in &old.scatter_voices {
+            if let Some(scatter) = Maps::get(&m.scatters, v.scatter)
+                && v.clip < self.cue.scatters[scatter].clips.len()
+            {
+                self.scatter_voices.push(ScatterVoice { scatter, ..*v });
             }
         }
         self.update_params();

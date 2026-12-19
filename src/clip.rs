@@ -35,6 +35,14 @@ pub enum Clip {
 }
 
 impl Clip {
+    /// How many holders share this clip's data.
+    fn users(&self) -> usize {
+        match self {
+            Clip::Memory(d) => Arc::strong_count(d),
+            Clip::Stream(s) => Arc::strong_count(s),
+        }
+    }
+
     pub fn frames(&self) -> u64 {
         match self {
             Clip::Memory(d) => d.len() as u64 / 2,
@@ -173,6 +181,8 @@ pub struct Library {
     /// Open cwpacks; files under a pack's path are read from it (ADR-0016).
     packs: Mutex<Vec<Arc<Pack>>>,
     pack_key: Mutex<Option<[u8; 32]>>,
+    /// Opened files by path, with the modification time and size they had: a reload reuses unchanged ones.
+    cache: Mutex<std::collections::HashMap<PathBuf, (std::time::SystemTime, u64, Clip)>>,
 }
 
 impl Library {
@@ -185,6 +195,7 @@ impl Library {
             stop: Arc::new(AtomicBool::new(false)),
             packs: Mutex::new(vec![]),
             pack_key: Mutex::new(None),
+            cache: Mutex::new(Default::default()),
         }
     }
 
@@ -214,6 +225,26 @@ impl Library {
     /// resampled once, here, and kept in memory.
     pub fn open(&self, path: &Path) -> Result<Clip, String> {
         let pack = self.pack_for(path);
+        // Files in packs are not cached: a changed pack is opened afresh.
+        let stamp = if pack.is_none() { std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len()))) } else { None };
+        if let Some((time, len)) = stamp {
+            let mut cache = self.cache.lock().unwrap();
+            // Forget clips nothing else holds any more (from files a reload dropped).
+            cache.retain(|_, (_, _, c)| c.users() > 1);
+            if let Some((t, l, c)) = cache.get(path)
+                && (*t, *l) == (time, len)
+            {
+                return Ok(c.clone());
+            }
+        }
+        let clip = self.open_fresh(path, pack)?;
+        if let Some((time, len)) = stamp {
+            self.cache.lock().unwrap().insert(path.to_path_buf(), (time, len, clip.clone()));
+        }
+        Ok(clip)
+    }
+
+    fn open_fresh(&self, path: &Path, pack: Option<Arc<Pack>>) -> Result<Clip, String> {
         let mut dec = SeqDecoder::open(path, pack.clone())?;
         let long = dec.frames.is_some_and(|f| f as f64 > self.stream_over_secs * dec.rate as f64);
         if dec.rate != self.rate || !long {
@@ -432,6 +463,20 @@ mod tests {
             assert!(clip.read((i * block) as u64, chunk), "underrun at block {i}");
         }
         out
+    }
+
+    #[test]
+    fn unchanged_files_are_opened_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_wav(&path, 8000, 2, 100, |_, _| 0.5);
+        let lib = Library::new(8000);
+        let same = |a: &Clip, b: &Clip| matches!((a, b), (Clip::Memory(x), Clip::Memory(y)) if Arc::ptr_eq(x, y));
+        let a = lib.open(&path).unwrap();
+        assert!(same(&a, &lib.open(&path).unwrap()));
+        write_wav(&path, 8000, 2, 120, |_, _| 0.25);
+        let b = lib.open(&path).unwrap();
+        assert!(!same(&a, &b) && b.frames() == 120);
     }
 
     #[test]

@@ -108,3 +108,39 @@ fn broken_save_keeps_the_old_content() {
     std::fs::write(&path, kdl("lo.wav", "")).unwrap();
     assert!(hr.check(&lib, &mut ctl).expect("a change").is_ok());
 }
+
+#[test]
+fn scheduled_switches_and_stingers_survive_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(d, "lo.wav", BAR, 0.2);
+    wav(d, "hi.wav", BAR, 0.6);
+    wav(d, "b.wav", BAR, 0.1);
+    wav(d, "hit.wav", 100, 0.05);
+    let path = d.join("p.kdl");
+    let extra = "section \"b\" next=\"b\" { part \"x\" \"b.wav\" }\n    stinger \"hit\" \"hit.wav\"";
+    std::fs::write(&path, kdl("lo.wav", extra)).unwrap();
+    let lib = Library::new(RATE);
+    let p = engine::load_project(&lib, &path).unwrap();
+    let mut hr = HotReload::new(&path, &p.def);
+    hr.interval = Duration::ZERO;
+    let (mut eng, mut ctl) = engine::new(RATE);
+    ctl.set_project(&p).unwrap();
+    let id = ctl.play(&p.cues[0]).unwrap();
+    let mut out = vec![0.0; 20000 * 2];
+    eng.render(&mut out);
+    // Both due at the next bar (frame 32000), then a save before it comes.
+    ctl.go(id, "b", Some(cuewerk::Timing::Bar), 0.0).unwrap();
+    ctl.stinger(id, "hit", cuewerk::Timing::Bar).unwrap();
+    eng.render(&mut vec![0.0; 2]);
+    ctl.poll();
+    std::fs::write(&path, kdl("hi.wav", extra)).unwrap();
+    hr.check(&lib, &mut ctl).expect("a change").expect("loads");
+    let mut out = vec![0.0; (2 * BAR - 20001 + 10) * 2];
+    eng.render(&mut out);
+    let at = |frame: usize| out[(frame - 20001) * 2];
+    assert!((at(2 * BAR - 1) - 0.6).abs() < 1e-6, "new content before the bar");
+    assert!((at(2 * BAR) - 0.15).abs() < 1e-6, "section b and the stinger at the bar: {}", at(2 * BAR));
+    let sections: Vec<u64> = ctl.poll().iter().filter(|e| matches!(e.kind, EventKind::Section(1))).map(|e| e.frame).collect();
+    assert_eq!(sections, vec![2 * BAR as u64]);
+}
