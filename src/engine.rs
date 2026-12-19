@@ -384,6 +384,7 @@ pub fn new(rate: u32) -> (Engine, Controller) {
         players: Vec::with_capacity(32),
         mixer,
         stamp: Arc::clone(&stamp),
+        lead: crate::clock::Lead::new(rate),
         stereo: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
     };
     let ctl = Controller {
@@ -409,6 +410,7 @@ pub struct Engine {
     #[allow(clippy::vec_box)] // players arrive boxed through the command queue and are not moved again
     players: Vec<Box<Player>>,
     stamp: Arc<Stamp>,
+    lead: crate::clock::Lead,
     /// Stereo scratch for `render_channels`.
     stereo: Box<[f32]>,
 }
@@ -447,7 +449,8 @@ impl Engine {
     /// Fills `out` (interleaved stereo) with the next frames. Real-time safe: no allocation, no locks.
     pub fn render(&mut self, out: &mut [f32]) {
         let start = self.frame;
-        self.stamp.store(start, start + out.len() as u64 / 2, Instant::now());
+        let lead = self.lead.update(start, self.stamp.nanos(Instant::now()));
+        self.stamp.store(start + out.len() as u64 / 2, lead);
         while let Ok(cmd) = self.commands.pop() {
             self.apply(cmd);
         }

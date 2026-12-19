@@ -1,60 +1,101 @@
 //! Mixer time and heard time on the game thread (REQ-CORE-002, REQ-CORE-007, ADR-0009).
 //!
-//! The engine stamps each render call with the frames it covers and the moment it ran. Between calls the
-//! game interpolates from the OS monotonic clock, never past what has been rendered and never backwards.
+//! The audio thread renders ahead of what is heard, by an amount that wobbles with each callback, and some drivers
+//! (Unity on Android, Godot's dummy driver) render several blocks at once and then wait. So the engine tracks the
+//! *lead*: how far the OS clock is past the frames it starts rendering, at its latest-timed renders (the first of
+//! a burst). The game reads mixer time as the OS clock minus that lead: smooth whatever the callback pattern,
+//! never past what has been rendered and never backwards.
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering, fence};
 use std::time::Instant;
 
-/// Written by the audio thread, read by the game thread (a sequence lock over three numbers).
+/// Written by the audio thread, read by the game thread (a sequence lock over two numbers).
 pub struct Stamp {
     seq: AtomicU64,
-    start: AtomicU64,
     end: AtomicU64,
-    nanos: AtomicU64,
+    lead: AtomicI64,
     epoch: Instant,
 }
 
 impl Stamp {
     pub(crate) fn new() -> Stamp {
-        Stamp {
-            seq: AtomicU64::new(0),
-            start: AtomicU64::new(0),
-            end: AtomicU64::new(0),
-            nanos: AtomicU64::new(0),
-            epoch: Instant::now(),
-        }
+        Stamp { seq: AtomicU64::new(0), end: AtomicU64::new(0), lead: AtomicI64::new(0), epoch: Instant::now() }
     }
 
-    pub(crate) fn store(&self, start: u64, end: u64, at: Instant) {
+    /// Nanoseconds from the stamp's epoch to `at`.
+    pub(crate) fn nanos(&self, at: Instant) -> i64 {
+        at.saturating_duration_since(self.epoch).as_nanos() as i64
+    }
+
+    /// `end`: the frame after the last one rendered; `lead`: from `Lead::update`.
+    pub(crate) fn store(&self, end: u64, lead: i64) {
         let s = self.seq.load(Ordering::Relaxed);
         self.seq.store(s + 1, Ordering::Relaxed);
         fence(Ordering::Release);
-        self.start.store(start, Ordering::Relaxed);
         self.end.store(end, Ordering::Relaxed);
-        self.nanos.store(at.saturating_duration_since(self.epoch).as_nanos() as u64, Ordering::Relaxed);
+        self.lead.store(lead, Ordering::Relaxed);
         self.seq.store(s + 2, Ordering::Release);
     }
 
-    /// (first frame of the last render, frame after it, when it ran); `None` before the first render.
-    fn load(&self) -> Option<(u64, u64, Instant)> {
+    /// (frame after the last render, lead in ns); `None` before the first render.
+    fn load(&self) -> Option<(u64, i64)> {
         loop {
             let s1 = self.seq.load(Ordering::Acquire);
             if s1 == 0 {
                 return None;
             }
-            let v = (
-                self.start.load(Ordering::Relaxed),
-                self.end.load(Ordering::Relaxed),
-                self.nanos.load(Ordering::Relaxed),
-            );
+            let v = (self.end.load(Ordering::Relaxed), self.lead.load(Ordering::Relaxed));
             fence(Ordering::Acquire);
             if s1.is_multiple_of(2) && self.seq.load(Ordering::Relaxed) == s1 {
-                return Some((v.0, v.1, self.epoch + std::time::Duration::from_nanos(v.2)));
+                return Some(v);
             }
         }
+    }
+}
+
+/// Audio-thread estimate of the lead (ns of OS clock minus ns of audio at a render's first frame). Each 0.25 s
+/// block keeps its largest lead, the latest-timed render; the estimate is the lower median of the last 8 blocks
+/// and the current one, so one render that ran late does not move it, and drift and glitches are followed within
+/// about a second. No allocation.
+pub(crate) struct Lead {
+    rate: u64,
+    block_start: i64,
+    block_max: i64,
+    maxima: [i64; 8],
+    count: usize,
+    next: usize,
+}
+
+impl Lead {
+    const BLOCK_NS: i64 = 250_000_000;
+
+    pub(crate) fn new(rate: u32) -> Lead {
+        Lead { rate: rate as u64, block_start: i64::MIN, block_max: i64::MIN, maxima: [0; 8], count: 0, next: 0 }
+    }
+
+    /// A render of frames from `start` ran at `at_ns`; returns the lead to stamp.
+    pub(crate) fn update(&mut self, start: u64, at_ns: i64) -> i64 {
+        let lead = at_ns - (start as u128 * 1_000_000_000 / self.rate as u128) as i64;
+        if self.block_start == i64::MIN {
+            self.block_start = at_ns;
+        }
+        if at_ns - self.block_start >= Self::BLOCK_NS && self.block_max != i64::MIN {
+            self.maxima[self.next] = self.block_max;
+            self.next = (self.next + 1) % self.maxima.len();
+            self.count = (self.count + 1).min(self.maxima.len());
+            self.block_start = at_ns;
+            self.block_max = i64::MIN;
+        }
+        self.block_max = self.block_max.max(lead);
+        let mut v = [0i64; 9];
+        v[..self.count].copy_from_slice(&self.maxima[..self.count]);
+        v[self.count] = self.block_max;
+        let v = &mut v[..=self.count];
+        v.sort_unstable();
+        // The lower median: a burst at startup or a render that ran late only ever raises a block's maximum.
+        v[(v.len() - 1) / 2]
     }
 }
 
@@ -78,12 +119,11 @@ impl Clock {
         self.rate
     }
 
-    /// Seconds of audio the mixer has reached at `now`: the last render's start plus the time since it ran,
-    /// capped at what was rendered, and never less than an earlier answer.
+    /// Seconds of audio the mixer has reached at `now`: the OS clock minus the render lead, capped at what was
+    /// rendered, and never less than an earlier answer.
     pub fn mixer_time_at(&mut self, now: Instant) -> f64 {
-        let Some((start, end, at)) = self.stamp.load() else { return self.last };
-        let r = self.rate as f64;
-        let t = (start as f64 / r + now.saturating_duration_since(at).as_secs_f64()).min(end as f64 / r);
+        let Some((end, lead)) = self.stamp.load() else { return self.last };
+        let t = ((self.stamp.nanos(now) - lead) as f64 / 1e9).min(end as f64 / self.rate as f64);
         self.last = self.last.max(t);
         self.last
     }
@@ -130,35 +170,85 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    /// Renders frames `start..end` at `at`, as the engine does.
+    fn render(stamp: &Stamp, lead: &mut Lead, start: u64, end: u64, at: Instant) {
+        stamp.store(end, lead.update(start, stamp.nanos(at)));
+    }
+
+    /// Residuals (s) of (wall, clock) pairs around their least-squares line.
+    fn residuals(s: &[(f64, f64)]) -> Vec<f64> {
+        let n = s.len() as f64;
+        let (mx, my) = s.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + x / n, b + y / n));
+        let (sxy, sxx) = s.iter().fold((0.0, 0.0), |(a, b), (x, y)| (a + (x - mx) * (y - my), b + (x - mx) * (x - mx)));
+        s.iter().map(|(x, y)| y - (my + sxy / sxx * (x - mx))).collect()
+    }
+
     #[test]
     fn interpolated_time_never_goes_back_under_jitter() {
         let stamp = Arc::new(Stamp::new());
+        let mut lead = Lead::new(48000);
         let mut clock = Clock::new(48000, Arc::clone(&stamp));
-        let t0 = Instant::now();
+        let t0 = stamp.epoch + Duration::from_millis(1);
         let mut frame = 0u64;
         let mut wall = Duration::ZERO;
         let mut prev = f64::MIN;
+        let mut reads = vec![];
         // 512-frame callbacks (10.67 ms) arriving early and late by up to 4 ms; the game asks every 1 ms.
         for i in 0..2000u64 {
             let jitter = Duration::from_micros((i * 7919) % 8000);
-            stamp.store(frame, frame + 512, t0 + wall + jitter);
+            render(&stamp, &mut lead, frame, frame + 512, t0 + wall + jitter);
             for q in 0..11 {
-                let t = clock.mixer_time_at(t0 + wall + Duration::from_millis(q));
+                let now = t0 + wall + Duration::from_millis(q);
+                let t = clock.mixer_time_at(now);
                 assert!(t >= prev, "went back from {prev} to {t} at callback {i}");
                 prev = t;
+                if i > 300 {
+                    reads.push((now.duration_since(t0).as_secs_f64(), t));
+                }
             }
             frame += 512;
             wall += Duration::from_micros(10_667);
         }
         assert!((prev - frame as f64 / 48000.0).abs() < 0.02);
+        let worst = residuals(&reads).iter().fold(0f64, |m, e| m.max(e.abs()));
+        assert!(worst < 0.002, "clock error up to {:.2} ms", worst * 1000.0);
+    }
+
+    /// A driver that renders four 256-frame blocks at once every 21.3 ms (as Unity on Android does), with one
+    /// render running 10 ms late: the clock still follows real time within 1 ms.
+    #[test]
+    fn bursts_give_a_smooth_clock() {
+        let stamp = Arc::new(Stamp::new());
+        let mut lead = Lead::new(48000);
+        let mut clock = Clock::new(48000, Arc::clone(&stamp));
+        let t0 = stamp.epoch + Duration::from_millis(1);
+        let (mut frame, mut reads) = (0u64, vec![]);
+        for burst in 0..400u64 {
+            let at = t0 + Duration::from_micros(burst * 21_333 + (burst * 2477) % 600);
+            let at = if burst == 200 { at + Duration::from_millis(10) } else { at };
+            for _ in 0..4 {
+                render(&stamp, &mut lead, frame, frame + 256, at);
+                frame += 256;
+            }
+            for q in 0..21 {
+                let now = t0 + Duration::from_micros(burst * 21_333 + q * 1000);
+                let t = clock.mixer_time_at(now);
+                if burst > 50 {
+                    reads.push((now.duration_since(t0).as_secs_f64(), t));
+                }
+            }
+        }
+        let worst = residuals(&reads).iter().fold(0f64, |m, e| m.max(e.abs()));
+        assert!(worst < 0.001, "clock error up to {:.2} ms", worst * 1000.0);
     }
 
     #[test]
     fn heard_time_subtracts_latency_and_offset() {
         let stamp = Arc::new(Stamp::new());
+        let mut lead = Lead::new(1000);
         let mut clock = Clock::new(1000, Arc::clone(&stamp));
-        let t0 = Instant::now();
-        stamp.store(1000, 1100, t0);
+        let t0 = stamp.epoch + Duration::from_secs(2);
+        render(&stamp, &mut lead, 1000, 1100, t0);
         clock.output_latency = 0.05;
         clock.offset = 0.01;
         assert!((clock.heard_time_at(t0 + Duration::from_millis(20)) - 0.96).abs() < 1e-9);
