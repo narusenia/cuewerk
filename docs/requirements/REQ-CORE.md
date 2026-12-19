@@ -52,7 +52,7 @@
 |------|-------|
 | ID | REQ-CORE-003 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -61,8 +61,8 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: in an offline render, the Music bus level drops only while the SFX bus is sounding (the pass threshold in dB is TBD, see limitations).
-- [ ] The spectrum readout returns band levels for a bus.
+- [x] `cargo test`: in an offline render, the Music bus level drops only while the SFX bus is sounding (the pass threshold in dB is TBD, see limitations).
+- [x] The spectrum readout returns band levels for a bus.
 
 ### Dependencies
 

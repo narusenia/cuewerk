@@ -47,3 +47,7 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 - A parameter's low-pass cutoff jumps once per command instead of gliding (REQ-MUSIC-004); smooth it if sweeps zipper, at the latest with the effects of REQ-CORE-003 in v0.2.
 - In the offline operations file, `bar:` and `beat:` times assume no seek before them (REQ-TOOL-001).
 - The check against rhythema's real song needs `RHYTHEMA_DIR` and is skipped by default (`cargo test --release -- --ignored`).
+
+## Godot first import (REQ-BIND-001)
+
+- With gdext 0.5.6, Godot 4.7 and 4.8 crash on exit from the first headless import of a project without `.godot/` whenever the extension registers any class (checked with a single empty class). Later imports and play are fine; `mise run godot-test` retries the import. Fixed upstream in gdext or Godot; nothing to change in cuewerk.

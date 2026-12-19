@@ -37,7 +37,7 @@ Decisions and their reasons are recorded in `docs/adr/`.
 |----|-------|----------|--------|
 | REQ-CORE-001 | Sample-accurate mixer and clock | Must | Done |
 | REQ-CORE-002 | Song position and timestamped events | Must | Done |
-| REQ-CORE-003 | Buses and effects | Must | Draft |
+| REQ-CORE-003 | Buses and effects | Must | Done |
 | REQ-CORE-004 | Decoding and streaming | Must | Done |
 | REQ-CORE-005 | Engine output | Must | Done |
 | REQ-CORE-006 | Device output | Must | Draft |

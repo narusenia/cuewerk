@@ -17,8 +17,10 @@
 
 ### Acceptance criteria
 
-- [ ] A Godot 4.8 test scene plays a cue and receives beat signals.
-- [ ] The extension builds for macOS, Windows and Linux (Linux in CI).
+- [x] A Godot 4.8 test scene plays a cue and receives beat signals.
+- [x] The extension builds for macOS, Windows and Linux (Linux in CI).
+
+- [ ] Direct device output can be chosen from Godot (v0.5).
 
 ### Dependencies
 

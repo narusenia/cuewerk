@@ -9,7 +9,7 @@ cuewerk owns the mix and the clock. It plays music and sound effects with sample
 - **No build step in development**: the runtime reads KDL and WAV/FLAC directly and reloads them while the game runs.
 - **Living ambience**: looping beds, randomized one-shots and state- or parameter-driven crossfades, optionally on the music's beat.
 
-Status: v0.1, the Rust core with offline rendering. Engine bindings come next. See [docs/requirements/overview.md](docs/requirements/overview.md) and [docs/implementation/roadmap.md](docs/implementation/roadmap.md).
+Status: v0.2, the Rust core with buses and effects, offline rendering, and a Godot extension. Unity comes in v0.6. See [docs/requirements/overview.md](docs/requirements/overview.md) and [docs/implementation/roadmap.md](docs/implementation/roadmap.md).
 
 ## Try it
 
@@ -33,6 +33,22 @@ cue "battle" bpm=128 meter=4 {
 cargo run --release -- render battle.kdl --ops ops.txt -o out.wav
 cargo test
 ```
+
+### Godot
+
+Build the extension with `cargo build -p cuewerk-godot` and copy [godot/demo/cuewerk.gdextension](godot/demo/cuewerk.gdextension) into your project, pointing its paths at the built library. Then:
+
+```gdscript
+var cw = Cuewerk.new()
+add_child(cw)
+await get_tree().process_frame
+cw.load_project("res://music/battle.kdl")
+var id = cw.play("battle")
+cw.beat.connect(func(_player, beat, _time): print(beat))
+cw.set_state(id, "calm")
+```
+
+`mise run godot-test` runs a headless check of the binding in [godot/demo](godot/demo).
 
 The full format is described at the top of [src/data.rs](src/data.rs), and the operations file at the top of [src/offline.rs](src/offline.rs).
 
