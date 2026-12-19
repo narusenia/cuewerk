@@ -1,7 +1,8 @@
 //! Godot binding (REQ-BIND-001): a `Cuewerk` node that plays cues through Godot's mixer.
 //!
-//! The node's audio goes out through an `AudioStreamPlayer` child on the Godot bus named by `output`.
-//! cuewerk mixes its own buses inside; Godot only sees one stereo stream (ADR-0002, ADR-0003).
+//! The node's audio goes out through an `AudioStreamPlayer` child on the Godot bus named by `output`, or straight
+//! to the OS device when `device` is set. cuewerk mixes its own buses inside; Godot only sees one stereo stream
+//! (ADR-0002, ADR-0003).
 //! Events become signals when they are heard, carrying the heard time they happened at.
 
 use std::collections::HashMap;
@@ -79,6 +80,10 @@ pub struct Cuewerk {
     /// Godot bus the mix goes out on.
     #[export]
     output: StringName,
+    /// Play straight to the OS default device instead of through Godot's mixer (read when the node is ready).
+    #[export]
+    device: bool,
+    device_output: Option<cuewerk::device::Output>,
     ctl: Option<Controller>,
     lib: Option<Arc<Library>>,
     _worker: Option<Worker>,
@@ -93,6 +98,8 @@ impl INode for Cuewerk {
     fn init(base: Base<Node>) -> Self {
         Cuewerk {
             output: "Master".into(),
+            device: false,
+            device_output: None,
             ctl: None,
             lib: None,
             _worker: None,
@@ -104,12 +111,24 @@ impl INode for Cuewerk {
     }
 
     fn ready(&mut self) {
-        let rate = AudioServer::singleton().get_mix_rate() as u32;
+        let device = if self.device {
+            cuewerk::device::Device::default_output().inspect_err(|e| godot_error!("cuewerk: {e}; using Godot's mixer")).ok()
+        } else {
+            None
+        };
+        let rate = device.as_ref().map_or(AudioServer::singleton().get_mix_rate() as u32, |d| d.rate());
         let (engine, ctl) = engine::new(rate);
         let lib = Arc::new(Library::new(rate));
         self._worker = Some(lib.spawn_worker());
         self.lib = Some(lib);
         self.ctl = Some(ctl);
+        if let Some(d) = device {
+            match d.start(engine) {
+                Ok(out) => self.device_output = Some(out),
+                Err(e) => godot_error!("cuewerk: {e}"),
+            }
+            return;
+        }
         let stream = Gd::from_init_fn(|base| CuewerkStream { engine: Mutex::new(Some(engine)), base });
         let mut player = AudioStreamPlayer::new_alloc();
         player.set_stream(&stream);
@@ -120,7 +139,10 @@ impl INode for Cuewerk {
 
     fn process(&mut self, _delta: f64) {
         let Some(ctl) = &mut self.ctl else { return };
-        ctl.clock.output_latency = AudioServer::singleton().get_output_latency();
+        ctl.clock.output_latency = match &self.device_output {
+            Some(out) => out.latency(),
+            None => AudioServer::singleton().get_output_latency(),
+        };
         self.pending.extend(ctl.poll());
         let now = ctl.clock.heard_time();
         let rate = ctl.clock.rate() as f64;

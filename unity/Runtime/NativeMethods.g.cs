@@ -30,6 +30,13 @@ namespace Cuewerk
         internal static extern CwSystem* cw_new(uint rate);
 
         /// <summary>
+        ///  Creates a system that plays straight to the OS default output device, at the device's rate (`cw_rate`).
+        ///  There is no engine to take. Returns null if no device could be opened.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_new_device", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern CwSystem* cw_new_device();
+
+        /// <summary>
         ///  # Safety
         ///  `sys` from `cw_new`; free the engine first (`cw_free_engine`) once the audio thread no longer renders.
         /// </summary>

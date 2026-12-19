@@ -7,7 +7,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-cuewerk = { path = "..", default-features = false }
+cuewerk = { path = ".." }
 godot = { version = "0.5.6", features = ["experimental-threads"] }
 # RawPtr (for AudioStreamPlayback::mix) is not re-exported by `godot`; keep this at the same version.
 godot-core = "=0.5.6"

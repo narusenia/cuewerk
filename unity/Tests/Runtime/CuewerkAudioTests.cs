@@ -1,5 +1,5 @@
-// PlayMode check of the Unity binding (REQ-BIND-003): a cue plays through an AudioSource, beat events arrive,
-// and a sound on the SFX bus ducks the Music bus.
+// PlayMode check of the Unity binding (REQ-BIND-003): a cue plays through an AudioSource or straight to the
+// device, beat events arrive, and a sound on the SFX bus ducks the Music bus.
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -23,7 +23,7 @@ cue ""loop"" bpm=120 bus=""Music"" {
 ";
 
         [UnityTest]
-        public IEnumerator PlaysBeatsAndDucks()
+        public IEnumerator PlaysBeatsAndDucks([Values(false, true)] bool directOutput)
         {
             string dir = Path.Combine(Application.temporaryCachePath, "cuewerk_test");
             Directory.CreateDirectory(dir);
@@ -33,8 +33,11 @@ cue ""loop"" bpm=120 bus=""Music"" {
             File.WriteAllText(kdl, Kdl);
 
             var go = new GameObject("cuewerk");
+            go.SetActive(false); // so Awake runs after directOutput is set
             go.AddComponent<AudioSource>();
             var cw = go.AddComponent<CuewerkAudio>();
+            cw.directOutput = directOutput;
+            go.SetActive(true);
             var beats = new List<long>();
             var sections = new List<string>();
             long scheduled = -1;
@@ -54,7 +57,7 @@ cue ""loop"" bpm=120 bus=""Music"" {
             yield return new WaitForSecondsRealtime(3.5f);
             Object.Destroy(go);
 
-            Debug.Log($"cuewerk: beats [{string.Join(", ", beats)}], Music {before:F3} then {during:F3}, scheduled {scheduled}, sections [{string.Join(", ", sections)}]");
+            Debug.Log($"cuewerk ({(directOutput ? "device" : "AudioSource")}): beats [{string.Join(", ", beats)}], Music {before:F3} then {during:F3}, scheduled {scheduled}, sections [{string.Join(", ", sections)}]");
             Assert.GreaterOrEqual(beats.Count, 8);
             Assert.AreEqual(Enumerable.Range(0, beats.Count).Select(i => (long)i), beats);
             Assert.Greater(before, 0.05f);

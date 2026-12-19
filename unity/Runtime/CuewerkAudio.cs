@@ -27,6 +27,9 @@ namespace Cuewerk
         public event Action<int, long, double> OnDue;
         public event Action<int> OnEnded;
 
+        /// <summary>Play straight to the OS default device instead of through this AudioSource (read in Awake).</summary>
+        public bool directOutput;
+
         CwSystem* sys;
         CwEngine* engine;
         readonly object gate = new object();
@@ -37,9 +40,18 @@ namespace Cuewerk
 
         void Awake()
         {
-            rate = AudioSettings.outputSampleRate;
-            sys = NativeMethods.cw_new((uint)rate);
-            engine = NativeMethods.cw_take_engine(sys);
+            if (directOutput)
+            {
+                sys = NativeMethods.cw_new_device();
+                if (sys == null) Debug.LogError("cuewerk: no output device; using the AudioSource");
+            }
+            if (sys == null)
+            {
+                sys = NativeMethods.cw_new((uint)AudioSettings.outputSampleRate);
+                engine = NativeMethods.cw_take_engine(sys);
+            }
+            rate = NativeMethods.cw_rate(sys);
+            if (engine == null) return;
             var source = GetComponent<AudioSource>();
             source.loop = true;
             if (!source.isPlaying) source.Play();
@@ -58,9 +70,12 @@ namespace Cuewerk
         void Update()
         {
             if (sys == null) return;
-            AudioSettings.GetDSPBufferSize(out int length, out int buffers);
-            // shortcut: Unity reports no output latency; the DSP buffers are the part it controls. Refine per device in v0.4.
-            NativeMethods.cw_set_output_latency(sys, (double)length * buffers / rate);
+            if (engine != null)
+            {
+                AudioSettings.GetDSPBufferSize(out int length, out int buffers);
+                // shortcut: Unity reports no output latency; the DSP buffers are the part it controls. Refine per device in v0.4.
+                NativeMethods.cw_set_output_latency(sys, (double)length * buffers / rate);
+            }
             int n;
             fixed (CwEvent* p = polled) n = NativeMethods.cw_poll(sys, p, polled.Length);
             for (int i = 0; i < n; i++) pending.Add(polled[i]);

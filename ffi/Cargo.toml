@@ -7,7 +7,7 @@ edition = "2024"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
-cuewerk = { path = "..", default-features = false }
+cuewerk = { path = ".." }
 
 [build-dependencies]
 csbindgen = "1.9.8"

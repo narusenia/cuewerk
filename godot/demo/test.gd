@@ -1,6 +1,7 @@
 extends SceneTree
 ## Headless check of the Godot binding (REQ-BIND-001): a cue plays through Godot's mixer, beat signals arrive,
 ## and a sound on the SFX bus ducks the Music bus. Prints PASS or FAIL and exits 0 or 1.
+## With CUEWERK_DEVICE=1 the node plays straight to the OS device instead.
 
 const KDL := """cuewerk 1
 bus "Music" { compressor sidechain="SFX" threshold=-30 ratio=8 attack=1 release=50; spectrum }
@@ -34,6 +35,7 @@ func _initialize() -> void:
 	if cw == null:
 		_finish(false, "the Cuewerk class is not registered: is the extension built?")
 		return
+	cw.device = OS.get_environment("CUEWERK_DEVICE") == "1"
 	root.add_child(cw)
 	cw.beat.connect(func(_p: int, b: int, _time: float) -> void: beats.append(b))
 	cw.section.connect(func(_p: int, s: String, _time: float) -> void: sections.append(s))

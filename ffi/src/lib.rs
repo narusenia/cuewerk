@@ -17,6 +17,7 @@ pub struct CwSystem {
     lib: Arc<Library>,
     _worker: Option<Worker>,
     engine: Option<Box<CwEngine>>,
+    output: Option<cuewerk::device::Output>,
     project: Option<Arc<LoadedProject>>,
     cues: Vec<(u32, Arc<LoadedCue>)>,
     error: String,
@@ -114,10 +115,32 @@ pub extern "C" fn cw_new(rate: u32) -> *mut CwSystem {
         lib,
         _worker: Some(worker),
         engine: Some(Box::new(CwEngine { engine })),
+        output: None,
         project: None,
         cues: vec![],
         error: String::new(),
     }))
+}
+
+/// Creates a system that plays straight to the OS default output device, at the device's rate (`cw_rate`).
+/// There is no engine to take. Returns null if no device could be opened.
+#[unsafe(no_mangle)]
+pub extern "C" fn cw_new_device() -> *mut CwSystem {
+    let Ok(device) = cuewerk::device::Device::default_output() else { return std::ptr::null_mut() };
+    let sys = cw_new(device.rate());
+    // SAFETY: just made by cw_new.
+    let s = unsafe { &mut *sys };
+    match device.start(s.engine.take().expect("a new system has its engine").engine) {
+        Ok(out) => {
+            s.output = Some(out);
+            sys
+        }
+        Err(_) => {
+            // SAFETY: made by cw_new above and not shared.
+            unsafe { cw_free(sys) };
+            std::ptr::null_mut()
+        }
+    }
 }
 
 /// # Safety
@@ -409,6 +432,9 @@ pub unsafe extern "C" fn cw_spectrum(sys: *mut CwSystem, bus: *const u8, len: i3
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cw_poll(sys: *mut CwSystem, out: *mut CwEvent, cap: i32) -> i32 {
     let s = unsafe { self::sys(sys) };
+    if let Some(out) = &s.output {
+        s.ctl.clock.output_latency = out.latency();
+    }
     // shortcut: events beyond `cap` in one poll are dropped; pass a buffer of a few hundred.
     let events = s.ctl.poll();
     let mut n = 0;
