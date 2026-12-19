@@ -4,5 +4,5 @@
   "displayName": "cuewerk",
   "description": "Interactive music middleware: sample-accurate sections, layers and stingers from KDL data, with its own buses and effects.",
   "unity": "6000.0",
-  "license": "UNLICENSED"
+  "license": "MIT OR Apache-2.0"
 }

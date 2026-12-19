@@ -81,3 +81,7 @@ cw.SetState(id, "calm");
 The full format is described at the top of [src/data.rs](src/data.rs), and the operations file at the top of [src/offline.rs](src/offline.rs).
 
 Platforms: macOS, Windows, Linux; Android and iOS through Unity.
+
+## License
+
+MIT OR Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
