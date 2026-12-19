@@ -3,11 +3,12 @@ on: [push, pull_request]
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      # rustup reads rust-toolchain.toml and installs the pinned version.
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
