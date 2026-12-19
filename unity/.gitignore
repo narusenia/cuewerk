@@ -1,0 +1,5 @@
+# Built native libraries, copied in by `mise run unity-plugin`.
+Plugins/**/*.dylib
+Plugins/**/*.dll
+Plugins/**/*.so
+Plugins/**/*.a

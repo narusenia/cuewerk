@@ -1,0 +1,5 @@
+{
+  "name": "Cuewerk.Runtime",
+  "rootNamespace": "Cuewerk",
+  "allowUnsafeCode": true
+}
