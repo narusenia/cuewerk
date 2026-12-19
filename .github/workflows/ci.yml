@@ -40,6 +40,16 @@ jobs:
           mkdir -p out/Plugins/macOS out/Plugins/iOS
           lipo -create -output out/Plugins/macOS/libcuewerk_ffi.dylib target/{aarch64,x86_64}-apple-darwin/release/libcuewerk_ffi.dylib
           cp target/aarch64-apple-ios/release/libcuewerk_ffi.a out/Plugins/iOS/
+      # The cuewerk command (render, play, pack), attached to releases.
+      - if: startsWith(github.ref, 'refs/tags/v') && matrix.name != 'linux-android'
+        shell: bash
+        run: |
+          cargo build --release --bin cuewerk
+          mkdir -p cli && cp target/release/cuewerk* cli/ && rm -f cli/*.d cli/*.pdb
+      - if: startsWith(github.ref, 'refs/tags/v') && matrix.name == 'linux-android'
+        run: |
+          cargo build --release --bin cuewerk
+          mkdir -p cli && cp target/release/cuewerk cli/
       - if: matrix.name == 'linux-android'
         run: |
           sudo apt-get update && sudo apt-get install -y libasound2-dev
@@ -60,3 +70,58 @@ jobs:
         with:
           name: unity-plugins-${{ matrix.name }}
           path: out/Plugins
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.name == 'linux-android' && 'linux' || matrix.name == 'apple' && 'macos' || 'windows' }}
+          path: cli
+
+  # A tag vX.Y.Z publishes the Unity package (ADR-0017): the upm branch, tag upm/vX.Y.Z, and a GitHub Release
+  # with the package tarball and the cuewerk command.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, unity-plugins]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: unity-plugins-*
+          path: plugins
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: cli
+      - name: Assemble the package
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          release/unity-package.sh plugins "$RUNNER_TEMP/package"
+          tar -czf "com.cuewerk.cuewerk-${GITHUB_REF_NAME#v}.tgz" -C "$RUNNER_TEMP" package
+          for d in cli/cli-*; do chmod +x "$d"/* || true; (cd "$d" && zip -q "../../cuewerk-${d#cli/cli-}.zip" *); done
+      - name: Push the upm branch and tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin upm; then
+            git fetch origin upm
+            git worktree add upm origin/upm
+            git -C upm checkout -B upm
+          else
+            git worktree add --orphan -b upm upm
+          fi
+          find upm -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -R "$RUNNER_TEMP/package/." upm/
+          git -C upm add -A
+          git -C upm commit -m "release $GITHUB_REF_NAME"
+          git -C upm tag "upm/$GITHUB_REF_NAME"
+          git -C upm push origin upm "upm/$GITHUB_REF_NAME"
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes com.cuewerk.cuewerk-*.tgz cuewerk-*.zip
