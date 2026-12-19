@@ -38,6 +38,15 @@ namespace Cuewerk
         internal static extern CwSystem* cw_new_device(uint buffer_frames);
 
         /// <summary>
+        ///  The output latency the clock uses now, in seconds (set by the engine or reported by the device).
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_output_latency", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern double cw_output_latency(CwSystem* sys);
+
+        /// <summary>
         ///  # Safety
         ///  `sys` from `cw_new`; free the engine first (`cw_free_engine`) once the audio thread no longer renders.
         /// </summary>
