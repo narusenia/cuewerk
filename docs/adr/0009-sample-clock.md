@@ -1,6 +1,6 @@
 # ADR-0009: Clock from rendered samples, with interpolated heard time and timestamped events
 
-- Status: Accepted
+- Status: Accepted; the interpolation is refined by ADR-0014
 - Date: 2026-12-20
 
 ## Context

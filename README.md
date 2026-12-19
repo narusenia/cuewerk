@@ -38,7 +38,7 @@ cargo run --release -- latency --buffer 128
 cargo test
 ```
 
-Godot (`device`, `device_buffer`) and Unity (`directOutput`, `bufferFrames`) can play straight to the device instead of through the engine's mixer.
+Godot (`device`, `device_buffer`) and Unity (`output`, `bufferFrames`) can play straight to the device instead of through the engine's mixer. Unity does so by default on Android (ADR-0013).
 
 ### Godot
 

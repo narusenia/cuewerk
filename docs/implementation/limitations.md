@@ -51,16 +51,17 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 ## Unity package (REQ-BIND-003)
 
-- Built libraries are not in git, so installing the package from a git URL brings no library. `mise run unity-plugin` builds the macOS one; CI builds all of them (macOS, iOS, Android, Linux, Windows) as the `unity-plugins-*` artifacts, to copy into `unity/Plugins`. Whether Unity picks the right Android ABI from those folders is checked on a device.
+- Built libraries are not in git, so installing the package from a git URL brings no library. `mise run unity-plugin` builds the macOS one; CI builds all of them (macOS, iOS, Android, Linux, Windows) as the `unity-plugins-*` artifacts, to copy into `unity/Plugins`. On Android the library must be marked for the ARM64 CPU in its import settings (checked on a Pixel 6).
 - Unity reports no output latency; it is estimated from the DSP buffer size. Measured per device in v0.4.
-- On Android, StreamingAssets are not plain files, so `LoadProject` cannot read them by path yet; decided in v0.4.
+- On Android, StreamingAssets are not plain files, so `LoadProject` cannot read them by path yet. To be decided with the release pack format: reading from the APK through the AssetManager behind a pluggable file source, without copying.
 - The PlayMode test runs in a throwaway Unity project made for it; there is no task for it yet.
 
 ## Device output and the clock (REQ-CORE-006, REQ-CORE-002)
 
 - Device output and `cuewerk play` are checked on macOS only; Windows is not checked yet.
-- The output latency is what the backend reports (cpal's playback timestamp), not a loopback measurement; measured on an Android device in v0.4.
-- The heard-time clock interpolates from the last render. On macOS it stays within 0.2 ms (rms 0.01 to 0.08 ms) of the OS clock in every path, but with Godot's headless dummy driver, which renders in bursts, it is off by up to 46 ms. If a real driver (e.g. on Android) renders in bursts too, the clock must follow the latest-timed render instead; decided after measuring on Android.
+- The output latency is what the backend reports (cpal's playback timestamp), not a loopback measurement. On a Pixel 6 a PlaySound call reached the phone's own microphone in about 46 ms through device output (ADR-0013); the true latency through Unity's mixer on Android is not isolated.
+- The heard-time clock follows the render lead (ADR-0014): within 0.5 ms on macOS and on a Pixel 6 in every path, but Godot's headless dummy driver still gives rms 20 ms (it plays no sound).
+- Device output on Android defaults to 192 frames, measured only on a Pixel 6.
 
 ## Positional sound (REQ-AMB-005)
 

@@ -84,8 +84,8 @@
 
 ### Acceptance criteria
 
-- [ ] A Unity game builds and plays on Android and iOS devices.
-- [ ] On an Android device, the output latency through Unity and through direct device output is measured and recorded.
+- [ ] A Unity game builds and plays on Android and iOS devices. (Android checked on a Pixel 6; iOS not yet.)
+- [x] On an Android device, the output latency through Unity and through direct device output is measured and recorded (ADR-0013; Unity's true latency could not be isolated).
 
 ### Dependencies
 
