@@ -7,7 +7,7 @@ The Unity binding is a UPM package, `com.cuewerk.cuewerk`, with the `Cuewerk.Cue
 1. Add the package to `Packages/manifest.json` (see [Shipping](11-shipping.md#unity-package) for versions):
 
    ```json
-   "com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.5.0"
+   "com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.6.0"
    ```
 
 2. Put a `CuewerkAudio` component on a GameObject with an `AudioSource`.
