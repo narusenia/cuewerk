@@ -22,9 +22,9 @@ fn render_does_not_allocate() {
     std::fs::write(d.join("a.kdl"), r#"cuewerk 1
 bus "Music" { compressor sidechain="SFX"; lowpass; spectrum }
 bus "Room" send="SFX" { reverb }
-bus "SFX"
+bus "SFX" { highpass; lowshelf gain=3; peak gain=-4; highshelf; delay; distortion; bitcrush; chorus; flanger }
 bus "Master" { limiter }
-param "far" { lowpass "Music" 0 20000 1 300 }
+param "far" { lowpass "Music" 0 20000 1 300; effect "SFX" "delay" "time" 0 100 1 300; effect "SFX" "flanger" "depth" 0 1 1 5; effect "SFX" "peak" "gain" 0 0 1 6 }
 sound "click" "hit.wav" bus="Room"
 cue "a" bpm=120 bus="Music" {
     section "intro" next="loop" { part "all" "intro.wav" }

@@ -45,6 +45,8 @@ use std::path::{Path, PathBuf};
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
+pub use crate::fx::FilterKind;
+
 pub const VERSION: i128 = 1;
 
 /// A load error that names the file, the line and what is wrong.
@@ -110,7 +112,7 @@ pub struct Project {
 impl Project {
     /// Every sound file the project names, sorted, each once.
     pub fn files(&self) -> Vec<PathBuf> {
-        let mut files: Vec<PathBuf> = self.sounds.iter().map(|s| s.file.clone()).collect();
+        let mut files: Vec<PathBuf> = self.sounds.iter().flat_map(|s| s.files.iter().cloned()).collect();
         for c in &self.cues {
             files.extend(c.sections.iter().flat_map(|s| s.files.iter().map(|f| f.file.clone())));
             files.extend(c.stingers.iter().map(|s| s.file.clone()));
@@ -154,19 +156,62 @@ pub struct Bus {
 pub enum Effect {
     /// Ducks the bus by the level of `sidechain` (or its own level). Times in ms.
     Compressor { sidechain: Option<usize>, threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32 },
-    Lowpass { cutoff_hz: f32 },
+    /// lowpass, highpass, lowshelf, highshelf or peak (EQ bands are several of these in a row).
+    Filter { kind: FilterKind, freq_hz: f32, gain_db: f32, q: f32 },
     Reverb { room: f32, damping: f32, wet: f32, dry: f32 },
     Limiter { ceiling_db: f32 },
     /// Keeps recent samples so the game can read band levels.
     Spectrum,
+    Delay { time_ms: f32, feedback: f32, wet: f32, dry: f32 },
+    Distortion { drive_db: f32, mix: f32 },
+    Bitcrush { bits: f32, rate_hz: f32, mix: f32 },
+    Chorus { rate_hz: f32, depth_ms: f32, mix: f32 },
+    Flanger { rate_hz: f32, depth_ms: f32, feedback: f32, mix: f32 },
+}
+
+impl Effect {
+    /// The KDL node name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Effect::Compressor { .. } => "compressor",
+            Effect::Filter { kind: FilterKind::Lowpass, .. } => "lowpass",
+            Effect::Filter { kind: FilterKind::Highpass, .. } => "highpass",
+            Effect::Filter { kind: FilterKind::LowShelf, .. } => "lowshelf",
+            Effect::Filter { kind: FilterKind::HighShelf, .. } => "highshelf",
+            Effect::Filter { kind: FilterKind::Peak, .. } => "peak",
+            Effect::Reverb { .. } => "reverb",
+            Effect::Limiter { .. } => "limiter",
+            Effect::Spectrum => "spectrum",
+            Effect::Delay { .. } => "delay",
+            Effect::Distortion { .. } => "distortion",
+            Effect::Bitcrush { .. } => "bitcrush",
+            Effect::Chorus { .. } => "chorus",
+            Effect::Flanger { .. } => "flanger",
+        }
+    }
+
+    /// The values a project param can move.
+    pub fn moving(&self) -> &'static [&'static str] {
+        match self.name() {
+            "lowpass" | "highpass" => &["cutoff", "q"],
+            "lowshelf" | "highshelf" => &["freq", "gain"],
+            "peak" => &["freq", "gain", "q"],
+            "delay" => &["time", "feedback", "wet", "dry"],
+            "distortion" => &["drive", "mix"],
+            "bitcrush" => &["bits", "rate", "mix"],
+            "chorus" => &["rate", "depth", "mix"],
+            "flanger" => &["rate", "depth", "feedback", "mix"],
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BusTarget {
     /// Bus volume in dB, on top of `volume=`.
     Volume(usize),
-    /// Cutoff in Hz of the bus's first `lowpass`.
-    Lowpass(usize),
+    /// A value (`Effect::moving`) of the bus's effect at this index: `lowpass` is its cutoff in Hz.
+    Effect { bus: usize, fx: usize, value: &'static str },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -179,7 +224,14 @@ pub struct ProjectParam {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sound {
     pub name: String,
-    pub file: PathBuf,
+    /// One is picked per play, by `order`.
+    pub files: Vec<PathBuf>,
+    pub order: Order,
+    /// Drawn per play and added to `gain_db` (dB), and the pitch in semitones; (0, 0) for none.
+    pub vary_gain_db: (f32, f32),
+    pub pitch: (f32, f32),
+    /// Seed for the draws; `None` draws a new one each time the project is set.
+    pub seed: Option<u64>,
     pub bus: usize,
     pub gain_db: f32,
     /// Distance attenuation for positioned plays (REQ-AMB-005): full volume up to `near`, falling linearly to
@@ -214,6 +266,17 @@ pub struct Cue {
     pub beds: Vec<Bed>,
     /// State applied at once when the cue starts (ambience `state=`).
     pub start_state: Option<usize>,
+}
+
+/// How a sound with several files picks one per play.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Order {
+    /// Any file but the last one played.
+    Random,
+    /// In the order written, round and round.
+    Sequence,
+    /// Every file once in a random order, then again in a new order (never the same file twice in a row).
+    Shuffle,
 }
 
 /// A looping ambience layer.
@@ -441,22 +504,29 @@ impl Parser<'_> {
                     for t in n.children().map_or(&[][..], |d| d.nodes()) {
                         self.allow(t, &[])?;
                         let bus = self.bus_ref(&pr, t, &KdlValue::String(self.arg_str(t, 0)?.into()))?;
-                        let target = match t.name().value() {
-                            "volume" => BusTarget::Volume(bus),
-                            "lowpass" => {
-                                if !pr.buses[bus].effects.iter().any(|e| matches!(e, Effect::Lowpass { .. })) {
-                                    return self.err(t, format!("bus \"{}\" has no lowpass", pr.buses[bus].name));
-                                }
-                                BusTarget::Lowpass(bus)
+                        // `volume "bus"`, `lowpass "bus"` (its cutoff), or `effect "bus" "delay" "feedback"`.
+                        let (name, value, skip) = match t.name().value() {
+                            "volume" => {
+                                targets.push((BusTarget::Volume(bus), self.curve(t, 1)?));
+                                continue;
                             }
-                            other => return self.err(t, format!("unknown param target `{other}` (expected `volume` or `lowpass`)")),
+                            "lowpass" => ("lowpass", "cutoff", 1),
+                            "effect" => (self.arg_str(t, 1)?, self.arg_str(t, 2)?, 3),
+                            other => return self.err(t, format!("unknown param target `{other}` (expected volume, lowpass or effect)")),
                         };
-                        targets.push((target, self.curve(t, 1)?));
+                        let b = &pr.buses[bus];
+                        let Some(fx) = b.effects.iter().position(|e| e.name() == name) else {
+                            return self.err(t, format!("bus \"{}\" has no {name}", b.name));
+                        };
+                        let Some(&value) = b.effects[fx].moving().iter().find(|v| **v == value) else {
+                            return self.err(t, format!("a param moves {name}'s {:?}, not `{value}`", b.effects[fx].moving()));
+                        };
+                        targets.push((BusTarget::Effect { bus, fx, value }, self.curve(t, skip)?));
                     }
                     pr.params.push(ProjectParam { name, default, targets });
                 }
                 "sound" => {
-                    self.allow(n, &["gain", "bus", "near", "far"])?;
+                    self.allow(n, &["gain", "bus", "near", "far", "order", "seed"])?;
                     let name = self.arg_str(n, 0)?.to_string();
                     if pr.sound(&name).is_some() {
                         return self.err(n, format!("sound \"{name}\" is defined twice"));
@@ -476,7 +546,38 @@ impl Parser<'_> {
                     if near < 0.0 || far.is_some_and(|f| f <= near) {
                         return self.err(n, "need 0 <= near < far");
                     }
-                    pr.sounds.push(Sound { name, file: self.dir.join(self.arg_str(n, 1)?), bus, gain_db: self.gain(n)?, near, far });
+                    // One file as the second argument, or several as `file` children (variations, e.g. footsteps).
+                    let mut files = vec![];
+                    if n.entry(1).is_some_and(|e| e.name().is_none()) {
+                        files.push(self.dir.join(self.arg_str(n, 1)?));
+                    }
+                    for c in n.children().map_or(&[][..], |d| d.nodes()) {
+                        match c.name().value() {
+                            "file" => {
+                                self.allow(c, &[])?;
+                                files.push(self.dir.join(self.arg_str(c, 0)?));
+                            }
+                            "gain" | "pitch" => {}
+                            other => return self.err(c, format!("unknown node `{other}` in a sound (expected file, gain or pitch)")),
+                        }
+                    }
+                    if files.is_empty() {
+                        return self.err(n, "a sound needs a file: `sound \"name\" \"file.wav\"` or `file` children");
+                    }
+                    let order = match n.get("order").map(|v| v.as_string()) {
+                        None | Some(Some("random")) => Order::Random,
+                        Some(Some("sequence")) => Order::Sequence,
+                        Some(Some("shuffle")) => Order::Shuffle,
+                        _ => return self.err(n, "order is random, sequence or shuffle"),
+                    };
+                    let seed = match n.get("seed") {
+                        Some(v) => Some(self.num(n, v, "seed")? as u64),
+                        None => None,
+                    };
+                    let f = |r: (f64, f64)| (r.0 as f32, r.1 as f32);
+                    let vary_gain_db = f(self.range(n, "gain", (0.0, 0.0))?);
+                    let pitch = f(self.range(n, "pitch", (0.0, 0.0))?);
+                    pr.sounds.push(Sound { name, files, order, vary_gain_db, pitch, seed, bus, gain_db: self.gain(n)?, near, far });
                 }
                 "cue" | "ambience" => {
                     let cue = if n.name().value() == "cue" { self.cue(n, &pr)? } else { self.ambience(n, &pr)? };
@@ -526,9 +627,56 @@ impl Parser<'_> {
                     }
                     Effect::Compressor { sidechain, threshold_db: f("threshold", -18.0)?, ratio, attack_ms: f("attack", 2.0)?, release_ms: f("release", 60.0)? }
                 }
-                "lowpass" => {
-                    self.allow(e, &["cutoff"])?;
-                    Effect::Lowpass { cutoff_hz: f("cutoff", 20000.0)? }
+                name @ ("lowpass" | "highpass" | "lowshelf" | "highshelf" | "peak") => {
+                    let kind = match name {
+                        "lowpass" => FilterKind::Lowpass,
+                        "highpass" => FilterKind::Highpass,
+                        "lowshelf" => FilterKind::LowShelf,
+                        "highshelf" => FilterKind::HighShelf,
+                        _ => FilterKind::Peak,
+                    };
+                    let (freq, keys): (_, &[&str]) = match kind {
+                        FilterKind::Lowpass => (f("cutoff", 20000.0)?, &["cutoff", "q"]),
+                        FilterKind::Highpass => (f("cutoff", 20.0)?, &["cutoff", "q"]),
+                        FilterKind::Peak => (f("freq", 1000.0)?, &["freq", "gain", "q"]),
+                        _ => (f("freq", if name == "lowshelf" { 200.0 } else { 5000.0 })?, &["freq", "gain"]),
+                    };
+                    self.allow(e, keys)?;
+                    let q = f("q", std::f32::consts::FRAC_1_SQRT_2)?;
+                    if freq <= 0.0 || q <= 0.0 {
+                        return self.err(e, "frequency and q must be above 0");
+                    }
+                    Effect::Filter { kind, freq_hz: freq, gain_db: f("gain", 0.0)?, q }
+                }
+                "delay" => {
+                    self.allow(e, &["time", "feedback", "wet", "dry"])?;
+                    let time_ms = f("time", 250.0)?;
+                    if !(1.0..=crate::fx::MAX_DELAY_SECS * 1000.0).contains(&time_ms) {
+                        return self.err(e, format!("time is 1 to {} ms", crate::fx::MAX_DELAY_SECS * 1000.0));
+                    }
+                    Effect::Delay { time_ms, feedback: f("feedback", 0.35)?.clamp(0.0, 0.95), wet: f("wet", 0.3)?, dry: f("dry", 1.0)? }
+                }
+                "distortion" => {
+                    self.allow(e, &["drive", "mix"])?;
+                    Effect::Distortion { drive_db: f("drive", 12.0)?, mix: f("mix", 1.0)? }
+                }
+                "bitcrush" => {
+                    self.allow(e, &["bits", "rate", "mix"])?;
+                    Effect::Bitcrush { bits: f("bits", 8.0)?, rate_hz: f("rate", 11025.0)?, mix: f("mix", 1.0)? }
+                }
+                name @ ("chorus" | "flanger") => {
+                    let flanger = name == "flanger";
+                    self.allow(e, if flanger { &["rate", "depth", "feedback", "mix"] } else { &["rate", "depth", "mix"] })?;
+                    let depth_ms = f("depth", if flanger { 2.0 } else { 5.0 })?;
+                    if !(0.0..=crate::fx::MAX_DEPTH_MS).contains(&depth_ms) {
+                        return self.err(e, format!("depth is 0 to {} ms", crate::fx::MAX_DEPTH_MS));
+                    }
+                    let (rate_hz, mix) = (f("rate", if flanger { 0.25 } else { 0.8 })?, f("mix", 0.5)?);
+                    if flanger {
+                        Effect::Flanger { rate_hz, depth_ms, feedback: f("feedback", 0.5)?.clamp(-0.95, 0.95), mix }
+                    } else {
+                        Effect::Chorus { rate_hz, depth_ms, mix }
+                    }
                 }
                 "reverb" => {
                     self.allow(e, &["room", "damping", "wet", "dry"])?;
@@ -542,7 +690,10 @@ impl Parser<'_> {
                     self.allow(e, &[])?;
                     Effect::Spectrum
                 }
-                other => return self.err(e, format!("unknown effect `{other}` (expected compressor, lowpass, reverb, limiter or spectrum)")),
+                other => return self.err(
+                    e,
+                    format!("unknown effect `{other}` (expected compressor, lowpass, highpass, lowshelf, highshelf, peak, reverb, limiter, spectrum, delay, distortion, bitcrush, chorus or flanger)"),
+                ),
             });
         }
         let b = &mut pr.buses[i];
@@ -1075,5 +1226,16 @@ cue "a" bpm=120 bus="Music" { section "x" { part "p" "p.wav" }; stinger "s" "s.w
         assert_eq!(Timing::parse("every 0"), None);
         let t = ParamTarget { target: Target::Lowpass, curve: vec![(0.0, 100.0), (0.5, 200.0), (1.0, 0.0)] };
         assert_eq!([t.eval(-1.0), t.eval(0.25), t.eval(0.75), t.eval(2.0)], [100.0, 150.0, 100.0, 0.0]);
+    }
+
+    #[test]
+    fn params_move_named_effect_values() {
+        let src = |t: &str| format!("cuewerk 1\nbus \"FX\" {{ highpass; delay time=100 }}\nparam \"p\" {{ {t} }}\n");
+        let pr = parse(&src(r#"effect "FX" "delay" "feedback" 0 0 1 0.8"#), Path::new("a.kdl")).unwrap();
+        assert_eq!(pr.params[0].targets[0].0, BusTarget::Effect { bus: 0, fx: 1, value: "feedback" });
+        for (bad, says) in [(r#"lowpass "FX" 0 1 1 2"#, "no lowpass"), (r#"effect "FX" "delay" "q" 0 1 1 2"#, "not `q`")] {
+            let e = parse(&src(bad), Path::new("a.kdl")).err().unwrap();
+            assert!(e.message.contains(says), "{}", e.message);
+        }
     }
 }

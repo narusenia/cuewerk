@@ -41,8 +41,22 @@ impl Compressor {
     }
 }
 
-/// RBJ low-pass, stereo.
-pub struct Lowpass {
+/// RBJ biquad filter types (Audio EQ Cookbook).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FilterKind {
+    Lowpass,
+    Highpass,
+    LowShelf,
+    HighShelf,
+    /// A bell around the frequency (EQ).
+    Peak,
+}
+
+/// RBJ biquad, stereo. The frequency glides; gain and Q change at once.
+pub struct Filter {
+    kind: FilterKind,
+    gain_db: f32,
+    q: f32,
     rate: f32,
     b: [f32; 3],
     a: [f32; 2],
@@ -59,12 +73,43 @@ pub struct Lowpass {
 
 const GLIDE_STEP: usize = 32;
 
-impl Lowpass {
-    pub fn new(rate: u32, cutoff: f32) -> Lowpass {
+impl Filter {
+    pub fn new(rate: u32, kind: FilterKind, cutoff: f32, gain_db: f32, q: f32) -> Filter {
         let glide = 1.0 - (-(GLIDE_STEP as f32) / (0.02 * rate as f32)).exp();
-        let mut l = Lowpass { rate: rate as f32, b: [1.0, 0.0, 0.0], a: [0.0, 0.0], z: [[0.0; 2]; 2], cutoff: 0.0, target: cutoff, glide, processed: false, to_step: 0 };
+        let mut l = Filter {
+            kind,
+            gain_db,
+            q,
+            rate: rate as f32,
+            b: [1.0, 0.0, 0.0],
+            a: [0.0, 0.0],
+            z: [[0.0; 2]; 2],
+            cutoff: 0.0,
+            target: cutoff,
+            glide,
+            processed: false,
+            to_step: 0,
+        };
         l.set_cutoff(cutoff);
         l
+    }
+
+    pub fn lowpass(rate: u32, cutoff: f32) -> Filter {
+        Filter::new(rate, FilterKind::Lowpass, cutoff, 0.0, std::f32::consts::FRAC_1_SQRT_2)
+    }
+
+    pub fn kind(&self) -> FilterKind {
+        self.kind
+    }
+
+    pub fn set_gain(&mut self, db: f32) {
+        self.gain_db = db;
+        self.set_cutoff(self.cutoff);
+    }
+
+    pub fn set_q(&mut self, q: f32) {
+        self.q = q.max(0.05);
+        self.set_cutoff(self.cutoff);
     }
 
     /// Moves the cutoff to `hz` smoothly, so parameter sweeps do not zipper. Before any audio it jumps.
@@ -79,12 +124,25 @@ impl Lowpass {
         self.cutoff = hz;
         let hz = hz.clamp(10.0, self.rate * 0.49);
         let w = std::f32::consts::TAU * hz / self.rate;
-        let alpha = w.sin() / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+        let alpha = w.sin() / (2.0 * self.q);
         let cos = w.cos();
-        let a0 = 1.0 + alpha;
-        let b1 = (1.0 - cos) / a0;
-        self.b = [b1 / 2.0, b1, b1 / 2.0];
-        self.a = [-2.0 * cos / a0, (1.0 - alpha) / a0];
+        let a = 10f32.powf(self.gain_db / 40.0);
+        let sq = 2.0 * a.sqrt() * alpha;
+        let (b, a) = match self.kind {
+            FilterKind::Lowpass => ([(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha]),
+            FilterKind::Highpass => ([(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha]),
+            FilterKind::Peak => ([1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a], [1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a]),
+            FilterKind::LowShelf => (
+                [a * ((a + 1.0) - (a - 1.0) * cos + sq), 2.0 * a * ((a - 1.0) - (a + 1.0) * cos), a * ((a + 1.0) - (a - 1.0) * cos - sq)],
+                [(a + 1.0) + (a - 1.0) * cos + sq, -2.0 * ((a - 1.0) + (a + 1.0) * cos), (a + 1.0) + (a - 1.0) * cos - sq],
+            ),
+            FilterKind::HighShelf => (
+                [a * ((a + 1.0) + (a - 1.0) * cos + sq), -2.0 * a * ((a - 1.0) + (a + 1.0) * cos), a * ((a + 1.0) + (a - 1.0) * cos - sq)],
+                [(a + 1.0) - (a - 1.0) * cos + sq, 2.0 * ((a - 1.0) - (a + 1.0) * cos), (a + 1.0) - (a - 1.0) * cos - sq],
+            ),
+        };
+        self.b = [b[0] / a[0], b[1] / a[0], b[2] / a[0]];
+        self.a = [a[1] / a[0], a[2] / a[0]];
     }
 
     pub fn process(&mut self, buf: &mut [f32]) {
@@ -293,6 +351,167 @@ pub fn pan(side: f32) -> [f32; 2] {
     [angle.cos(), angle.sin()]
 }
 
+/// Echo: `time` back, fed back into itself. The buffer holds up to `MAX_DELAY_SECS`.
+pub struct Delay {
+    buf: Vec<f32>,
+    pos: usize,
+    rate: f32,
+    frames: usize,
+    pub feedback: f32,
+    pub wet: f32,
+    pub dry: f32,
+}
+
+pub const MAX_DELAY_SECS: f32 = 4.0;
+
+impl Delay {
+    pub fn new(rate: u32, time_ms: f32, feedback: f32, wet: f32, dry: f32) -> Delay {
+        let len = (MAX_DELAY_SECS * rate as f32) as usize + 1;
+        let mut d = Delay { buf: vec![0.0; len * 2], pos: 0, rate: rate as f32, frames: 1, feedback, wet, dry };
+        d.set_time(time_ms);
+        d
+    }
+
+    pub fn set_time(&mut self, ms: f32) {
+        // shortcut: a new time jumps (a click if it moves while echoing); glide it if delay sweeps are wanted.
+        self.frames = ((ms / 1000.0 * self.rate).round() as usize).clamp(1, self.buf.len() / 2 - 1);
+    }
+
+    pub fn process(&mut self, buf: &mut [f32]) {
+        let len = self.buf.len() / 2;
+        for fr in buf.as_chunks_mut::<2>().0 {
+            let r = (self.pos + len - self.frames) % len;
+            for c in 0..2 {
+                let d = self.buf[r * 2 + c];
+                self.buf[self.pos * 2 + c] = fr[c] + d * self.feedback;
+                fr[c] = fr[c] * self.dry + d * self.wet;
+            }
+            self.pos = (self.pos + 1) % len;
+        }
+    }
+}
+
+/// Soft clipping (tanh), mixed with the dry signal.
+pub struct Distortion {
+    drive: f32,
+    pub mix: f32,
+}
+
+impl Distortion {
+    pub fn new(drive_db: f32, mix: f32) -> Distortion {
+        let mut d = Distortion { drive: 1.0, mix };
+        d.set_drive(drive_db);
+        d
+    }
+
+    pub fn set_drive(&mut self, db: f32) {
+        self.drive = db_to_lin(db.max(0.0));
+    }
+
+    pub fn process(&mut self, buf: &mut [f32]) {
+        let norm = self.drive.tanh();
+        for x in buf {
+            let y = (*x * self.drive).tanh() / norm;
+            *x += (y - *x) * self.mix;
+        }
+    }
+}
+
+/// Fewer bits and a lower sample rate (sample and hold), mixed with the dry signal.
+pub struct Bitcrush {
+    rate: f32,
+    step: f32,
+    hold: f32,
+    count: f32,
+    held: [f32; 2],
+    pub mix: f32,
+}
+
+impl Bitcrush {
+    pub fn new(rate: u32, bits: f32, rate_hz: f32, mix: f32) -> Bitcrush {
+        let mut b = Bitcrush { rate: rate as f32, step: 0.0, hold: 1.0, count: 0.0, held: [0.0; 2], mix };
+        b.set_bits(bits);
+        b.set_rate(rate_hz);
+        b
+    }
+
+    pub fn set_bits(&mut self, bits: f32) {
+        self.step = 2.0 / 2f32.powf(bits.clamp(1.0, 24.0));
+    }
+
+    pub fn set_rate(&mut self, hz: f32) {
+        self.hold = (self.rate / hz.clamp(1.0, self.rate)).max(1.0);
+    }
+
+    pub fn process(&mut self, buf: &mut [f32]) {
+        for fr in buf.as_chunks_mut::<2>().0 {
+            if self.count <= 0.0 {
+                self.count += self.hold;
+                for c in 0..2 {
+                    self.held[c] = (fr[c] / self.step).round() * self.step;
+                }
+            }
+            self.count -= 1.0;
+            for c in 0..2 {
+                fr[c] += (self.held[c] - fr[c]) * self.mix;
+            }
+        }
+    }
+}
+
+/// A short delay swept by a sine: chorus (about 15 ms, no feedback) or flanger (about 1 ms, with feedback).
+/// The right channel's sweep runs a quarter turn behind the left's.
+pub struct Modulation {
+    buf: Vec<f32>,
+    pos: usize,
+    rate: f32,
+    phase: f32,
+    base_ms: f32,
+    pub rate_hz: f32,
+    pub depth_ms: f32,
+    pub feedback: f32,
+    pub mix: f32,
+}
+
+impl Modulation {
+    pub fn chorus(rate: u32, rate_hz: f32, depth_ms: f32, mix: f32) -> Modulation {
+        Modulation::new(rate, 15.0, rate_hz, depth_ms, 0.0, mix)
+    }
+
+    pub fn flanger(rate: u32, rate_hz: f32, depth_ms: f32, feedback: f32, mix: f32) -> Modulation {
+        Modulation::new(rate, 1.0, rate_hz, depth_ms, feedback, mix)
+    }
+
+    fn new(rate: u32, base_ms: f32, rate_hz: f32, depth_ms: f32, feedback: f32, mix: f32) -> Modulation {
+        // Room for the base delay plus the deepest sweep allowed (`MAX_DEPTH_MS`).
+        let len = ((base_ms + MAX_DEPTH_MS) / 1000.0 * rate as f32) as usize + 4;
+        Modulation { buf: vec![0.0; len * 2], pos: 0, rate: rate as f32, phase: 0.0, base_ms, rate_hz, depth_ms, feedback, mix }
+    }
+
+    pub fn process(&mut self, buf: &mut [f32]) {
+        let len = self.buf.len() / 2;
+        let step = std::f32::consts::TAU * self.rate_hz / self.rate;
+        let depth = self.depth_ms.clamp(0.0, MAX_DEPTH_MS);
+        for fr in buf.as_chunks_mut::<2>().0 {
+            for c in 0..2 {
+                let lfo = 0.5 + 0.5 * (self.phase - c as f32 * std::f32::consts::FRAC_PI_2).sin();
+                let back = (self.base_ms + depth * lfo) / 1000.0 * self.rate;
+                let t = self.pos as f32 + len as f32 - back;
+                let k = t as usize;
+                let x = t - k as f32;
+                let (a, b) = (self.buf[(k % len) * 2 + c], self.buf[((k + 1) % len) * 2 + c]);
+                let d = a + (b - a) * x;
+                self.buf[self.pos * 2 + c] = fr[c] + d * self.feedback;
+                fr[c] += (d - fr[c]) * self.mix;
+            }
+            self.pos = (self.pos + 1) % len;
+            self.phase = (self.phase + step) % std::f32::consts::TAU;
+        }
+    }
+}
+
+pub const MAX_DEPTH_MS: f32 = 20.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,9 +523,61 @@ mod tests {
         }).collect()
     }
 
+    /// Level of a 0.5 sine at `hz` after `fx`, in dB, once settled.
+    fn gain_at(hz: f32, mut fx: impl FnMut(&mut [f32])) -> f32 {
+        let rate = 48000.0;
+        let mut buf: Vec<f32> = (0..48000).flat_map(|i| [0.5 * (std::f32::consts::TAU * hz * i as f32 / rate).sin(); 2]).collect();
+        fx(&mut buf);
+        let peak = buf[24000 * 2..].iter().fold(0f32, |m, v| m.max(v.abs()));
+        20.0 * (peak / 0.5).log10()
+    }
+
+    #[test]
+    fn filters_shape_their_bands() {
+        let f = |kind, freq, gain| move |b: &mut [f32]| Filter::new(48000, kind, freq, gain, std::f32::consts::FRAC_1_SQRT_2).process(b);
+        assert!(gain_at(50.0, f(FilterKind::Highpass, 1000.0, 0.0)) < -30.0);
+        assert!(gain_at(10000.0, f(FilterKind::Highpass, 1000.0, 0.0)).abs() < 0.2);
+        assert!((gain_at(1000.0, f(FilterKind::Peak, 1000.0, 6.0)) - 6.0).abs() < 0.2);
+        assert!((gain_at(50.0, f(FilterKind::LowShelf, 300.0, -6.0)) + 6.0).abs() < 0.3);
+        assert!(gain_at(10000.0, f(FilterKind::LowShelf, 300.0, -6.0)).abs() < 0.3);
+        assert!((gain_at(15000.0, f(FilterKind::HighShelf, 3000.0, 4.0)) - 4.0).abs() < 0.3);
+    }
+
+    #[test]
+    fn delay_echoes_after_its_time() {
+        let mut d = Delay::new(1000, 10.0, 0.5, 1.0, 0.0);
+        let mut buf = vec![0.0; 40 * 2];
+        buf[0] = 1.0;
+        d.process(&mut buf);
+        let left: Vec<f32> = buf.iter().step_by(2).copied().collect();
+        assert_eq!((left[10], left[20], left[30]), (1.0, 0.5, 0.25));
+        assert_eq!(left.iter().filter(|v| **v != 0.0).count(), 3);
+    }
+
+    #[test]
+    fn distortion_and_bitcrush_stay_in_range() {
+        let mut buf: Vec<f32> = (0..2000).map(|i| (i as f32 * 0.01).sin()).collect();
+        Distortion::new(24.0, 1.0).process(&mut buf);
+        assert!(buf.iter().all(|v| v.abs() <= 1.0 + 1e-6));
+        let mut buf: Vec<f32> = (0..2000).map(|i| (i as f32 * 0.01).sin() * 0.9).collect();
+        Bitcrush::new(48000, 2.0, 48000.0, 1.0).process(&mut buf);
+        // 2 bits: steps of 0.5.
+        assert!(buf.iter().all(|v| (v * 2.0).fract() == 0.0), "{:?}", &buf[..8]);
+    }
+
+    #[test]
+    fn chorus_and_flanger_are_stable_and_pass_dc() {
+        for mut m in [Modulation::chorus(48000, 1.0, 20.0, 0.5), Modulation::flanger(48000, 0.5, 20.0, 0.95, 0.5)] {
+            let mut buf = vec![0.25; 48000 * 2];
+            m.process(&mut buf);
+            assert!(buf.iter().all(|v| v.is_finite() && v.abs() < 10.0));
+            assert!(buf[40000 * 2] > 0.2, "{}", buf[40000 * 2]);
+        }
+    }
+
     #[test]
     fn lowpass_glides_to_a_new_cutoff() {
-        let mut lp = Lowpass::new(48000, 8000.0);
+        let mut lp = Filter::lowpass(48000, 8000.0);
         lp.process(&mut [0.0; 2]);
         lp.glide_to(400.0);
         let mut buf = vec![0.0; 2 * 480];
@@ -341,7 +612,7 @@ mod tests {
 
     #[test]
     fn lowpass_cuts_highs() {
-        let mut lp = Lowpass::new(48000, 500.0);
+        let mut lp = Filter::lowpass(48000, 500.0);
         let mut buf = sine(8000.0, 48000, 4800, 1.0);
         lp.process(&mut buf);
         let peak = buf[4000..].iter().fold(0.0f32, |m, v| m.max(v.abs()));

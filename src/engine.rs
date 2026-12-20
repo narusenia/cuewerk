@@ -15,7 +15,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::clip::{Clip, Library};
 use crate::clock::{Clock, Stamp};
 use crate::data::{self, Cue, Effect, LoadError, Project, Target, Timing};
-use crate::fx::{Compressor, Limiter, Lowpass, Reverb, SpectrumTap};
+use crate::fx::{Bitcrush, Compressor, Delay, Distortion, Filter, Limiter, Modulation, Reverb, SpectrumTap};
 pub use crate::fx::db_to_lin;
 
 /// Frames rendered per inner block; host buffers of any size are split into these.
@@ -145,7 +145,8 @@ pub fn load_file(lib: &Library, path: &Path) -> Result<Vec<Arc<LoadedCue>>, Load
 pub struct LoadedProject {
     pub def: Project,
     pub cues: Vec<Arc<LoadedCue>>,
-    sounds: Vec<(Clip, f32)>,
+    /// Each sound's files and its gain.
+    sounds: Vec<(Vec<Clip>, f32)>,
     rate: u32,
 }
 
@@ -169,8 +170,16 @@ pub fn load_project(lib: &Library, path: &Path) -> Result<Arc<LoadedProject>, Lo
     let cues = def.cues.iter().map(|c| load(lib, c, path)).collect::<Result<_, _>>()?;
     let mut sounds = vec![];
     for s in &def.sounds {
-        let clip = lib.open(&s.file).map_err(|message| LoadError { file: path.to_path_buf(), line: 0, message })?;
-        sounds.push((clip, db_to_lin(s.gain_db)));
+        let err = |message: String| LoadError { file: path.to_path_buf(), line: 0, message };
+        let mut clips = vec![];
+        for f in &s.files {
+            let clip = lib.open(f).map_err(err)?;
+            if s.pitch != (0.0, 0.0) && matches!(clip, Clip::Stream(_)) {
+                return Err(err(format!("{}: too long to pitch (it must load into memory)", f.display())));
+            }
+            clips.push(clip);
+        }
+        sounds.push((clips, db_to_lin(s.gain_db)));
     }
     Ok(Arc::new(LoadedProject { def, cues, sounds, rate: lib.rate() }))
 }
@@ -184,9 +193,53 @@ struct Mixer {
     master: usize,
     key: Vec<f32>,
     voices: Vec<Voice>,
+    /// Per sound: what its variations have played so far.
+    picks: Vec<Picks>,
     param_values: Vec<f32>,
     /// Listener position and right-hand direction, for positioned sounds.
     listener: ([f32; 3], [f32; 3]),
+}
+
+/// How a sound's next file, gain and pitch are drawn (audio thread; preallocated).
+struct Picks {
+    rng: Rng,
+    /// The last file played, `usize::MAX` before the first.
+    last: usize,
+    /// Shuffle: this round's order and where in it.
+    bag: Vec<usize>,
+    at: usize,
+}
+
+impl Picks {
+    fn next(&mut self, order: data::Order) -> usize {
+        let n = self.bag.len();
+        let k = match order {
+            _ if n == 1 => 0,
+            data::Order::Sequence => self.last.wrapping_add(1) % n,
+            data::Order::Random => {
+                // Any but the last: draw from the others and step over it.
+                let m = if self.last < n { n - 1 } else { n };
+                let k = ((self.rng.next() * m as f64) as usize).min(m - 1);
+                if self.last < n && k >= self.last { k + 1 } else { k }
+            }
+            data::Order::Shuffle => {
+                if self.at == 0 {
+                    for i in (1..n).rev() {
+                        let j = ((self.rng.next() * (i + 1) as f64) as usize).min(i);
+                        self.bag.swap(i, j);
+                    }
+                    if self.bag[0] == self.last {
+                        self.bag.swap(0, n - 1);
+                    }
+                }
+                let k = self.bag[self.at];
+                self.at = (self.at + 1) % n;
+                k
+            }
+        };
+        self.last = k;
+        k
+    }
 }
 
 /// A playing sound effect.
@@ -194,7 +247,11 @@ struct Voice {
     /// From `play_sound_at`, for moving it; 0 for plain sounds.
     id: u32,
     sound: usize,
-    /// Frame in the sound.
+    /// Which of the sound's files, its drawn gain and its playback rate (from the drawn pitch).
+    clip: usize,
+    gain: f32,
+    ratio: f64,
+    /// Frames played (at the output rate).
     frame: u64,
     lr: [f32; 2],
     /// World position for positioned sounds: the pan and fade follow it and the listener (REQ-AMB-005).
@@ -210,7 +267,11 @@ struct BusState {
 
 enum Fx {
     Comp(Compressor, Option<usize>),
-    Lp(Lowpass),
+    Filter(Filter),
+    Delay(Delay),
+    Dist(Distortion),
+    Crush(Bitcrush),
+    Mod(Modulation),
     Rev(Reverb),
     Lim(Limiter),
     Tap(Arc<SpectrumTap>),
@@ -237,7 +298,14 @@ impl Mixer {
                         Effect::Compressor { sidechain, threshold_db, ratio, attack_ms, release_ms } => {
                             Fx::Comp(Compressor::new(rate, threshold_db, ratio, attack_ms, release_ms), sidechain)
                         }
-                        Effect::Lowpass { cutoff_hz } => Fx::Lp(Lowpass::new(rate, cutoff_hz)),
+                        Effect::Filter { kind, freq_hz, gain_db, q } => Fx::Filter(Filter::new(rate, kind, freq_hz, gain_db, q)),
+                        Effect::Delay { time_ms, feedback, wet, dry } => Fx::Delay(Delay::new(rate, time_ms, feedback, wet, dry)),
+                        Effect::Distortion { drive_db, mix } => Fx::Dist(Distortion::new(drive_db, mix)),
+                        Effect::Bitcrush { bits, rate_hz, mix } => Fx::Crush(Bitcrush::new(rate, bits, rate_hz, mix)),
+                        Effect::Chorus { rate_hz, depth_ms, mix } => Fx::Mod(Modulation::chorus(rate, rate_hz, depth_ms, mix)),
+                        Effect::Flanger { rate_hz, depth_ms, feedback, mix } => {
+                            Fx::Mod(Modulation::flanger(rate, rate_hz, depth_ms, feedback, mix))
+                        }
                         Effect::Reverb { room, damping, wet, dry } => Fx::Rev(Reverb::new(rate, room, damping, wet, dry)),
                         Effect::Limiter { ceiling_db } => Fx::Lim(Limiter::new(rate, ceiling_db)),
                         Effect::Spectrum => {
@@ -257,6 +325,11 @@ impl Mixer {
             master: def.master(),
             key: vec![0.0; MAX_BLOCK * 2],
             voices: Vec::with_capacity(VOICE_CAP),
+            picks: def
+                .sounds
+                .iter()
+                .map(|s| Picks { rng: Rng::new(s.seed.unwrap_or_else(random_seed)), last: usize::MAX, bag: (0..s.files.len()).collect(), at: 0 })
+                .collect(),
             listener: ([0.0; 3], [1.0, 0.0, 0.0]),
             param_values: def.params.iter().map(|p| p.default).collect(),
         };
@@ -273,11 +346,25 @@ impl Mixer {
                 let y = data::eval_curve(curve, v);
                 match *target {
                     data::BusTarget::Volume(b) => self.buses[b].param_gain *= db_to_lin(y),
-                    data::BusTarget::Lowpass(b) => {
-                        if let Some(Fx::Lp(lp)) = self.buses[b].fx.iter_mut().find(|f| matches!(f, Fx::Lp(_))) {
-                            lp.glide_to(y);
-                        }
-                    }
+                    data::BusTarget::Effect { bus, fx, value } => match (&mut self.buses[bus].fx[fx], value) {
+                        (Fx::Filter(f), "cutoff" | "freq") => f.glide_to(y),
+                        (Fx::Filter(f), "gain") => f.set_gain(y),
+                        (Fx::Filter(f), "q") => f.set_q(y),
+                        (Fx::Delay(d), "time") => d.set_time(y),
+                        (Fx::Delay(d), "feedback") => d.feedback = y.clamp(0.0, 0.95),
+                        (Fx::Delay(d), "wet") => d.wet = y,
+                        (Fx::Delay(d), "dry") => d.dry = y,
+                        (Fx::Dist(d), "drive") => d.set_drive(y),
+                        (Fx::Dist(d), "mix") => d.mix = y,
+                        (Fx::Crush(c), "bits") => c.set_bits(y),
+                        (Fx::Crush(c), "rate") => c.set_rate(y),
+                        (Fx::Crush(c), "mix") => c.mix = y,
+                        (Fx::Mod(m), "rate") => m.rate_hz = y,
+                        (Fx::Mod(m), "depth") => m.depth_ms = y,
+                        (Fx::Mod(m), "feedback") => m.feedback = y.clamp(-0.95, 0.95),
+                        (Fx::Mod(m), "mix") => m.mix = y,
+                        _ => unreachable!("checked when the file was read"),
+                    },
                 }
             }
         }
@@ -300,16 +387,24 @@ impl Mixer {
     fn mix_voices(&mut self, n: usize) {
         let mut i = 0;
         while i < self.voices.len() {
-            let Voice { sound: s, frame: pos, lr, .. } = self.voices[i];
-            let (clip, gain) = &self.project.sounds[s];
+            let Voice { sound: s, clip: c, gain: drawn, ratio, frame: pos, lr, .. } = self.voices[i];
+            let (clips, gain) = &self.project.sounds[s];
+            let clip = &clips[c];
             let b = self.project.def.sounds[s].bus;
             let key = &mut self.key[..n * 2];
-            clip.read(pos, key);
+            let ended = match clip {
+                Clip::Memory(d) if ratio != 1.0 => read_pitched(d, pos, ratio, key),
+                _ => {
+                    clip.read(pos, key);
+                    pos + n as u64 >= clip.frames()
+                }
+            };
+            let g = gain * drawn;
             for (o, v) in self.bufs[b][..n * 2].as_chunks_mut::<2>().0.iter_mut().zip(key.as_chunks::<2>().0) {
-                o[0] += v[0] * gain * lr[0];
-                o[1] += v[1] * gain * lr[1];
+                o[0] += v[0] * g * lr[0];
+                o[1] += v[1] * g * lr[1];
             }
-            if pos + n as u64 >= clip.frames() {
+            if ended {
                 self.voices.swap_remove(i);
             } else {
                 self.voices[i].frame += n as u64;
@@ -331,7 +426,11 @@ impl Mixer {
                 let buf = &mut self.bufs[b][..n];
                 match &mut self.buses[b].fx[fi] {
                     Fx::Comp(c, _) => c.process(buf, &self.key[..n]),
-                    Fx::Lp(l) => l.process(buf),
+                    Fx::Filter(l) => l.process(buf),
+                    Fx::Delay(d) => d.process(buf),
+                    Fx::Dist(d) => d.process(buf),
+                    Fx::Crush(c) => c.process(buf),
+                    Fx::Mod(m) => m.process(buf),
                     Fx::Rev(r) => r.process(buf),
                     Fx::Lim(l) => l.process(buf),
                     Fx::Tap(t) => t.push(buf),
@@ -587,7 +686,12 @@ impl Engine {
             Command::Sound { sound, id, at } => {
                 let m = &mut self.mixer;
                 if sound < m.project.sounds.len() && m.voices.len() < VOICE_CAP {
-                    m.voices.push(Voice { id, sound, frame: 0, lr: [1.0, 1.0], at });
+                    let def = &m.project.def.sounds[sound];
+                    let p = &mut m.picks[sound];
+                    let clip = p.next(def.order);
+                    let gain = db_to_lin(p.rng.range((def.vary_gain_db.0 as f64, def.vary_gain_db.1 as f64)) as f32);
+                    let ratio = 2f64.powf(p.rng.range((def.pitch.0 as f64, def.pitch.1 as f64)) / 12.0);
+                    m.voices.push(Voice { id, sound, clip, gain, ratio, frame: 0, lr: [1.0, 1.0], at });
                     m.place(m.voices.len() - 1);
                 }
                 return;
@@ -708,12 +812,7 @@ impl Controller {
     pub fn play(&mut self, cue: &Arc<LoadedCue>) -> Result<PlayerId, Error> {
         let id = self.next_id;
         self.next_id += 1;
-        let seed = cue.def.seed.unwrap_or_else(|| {
-            use std::hash::{BuildHasher, Hasher};
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u32(id);
-            h.finish()
-        });
+        let seed = cue.def.seed.unwrap_or_else(random_seed);
         let mut p = Box::new(Player::new(id, Arc::clone(cue)));
         p.seed(seed);
         self.send(Command::Play(p))?;
@@ -946,6 +1045,35 @@ struct ScatterVoice {
     lr: [f32; 2],
 }
 
+/// A seed that differs per call (for draws the data did not seed).
+fn random_seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u8(0);
+    h.finish()
+}
+
+/// Fills `out` from in-memory stereo `data` played at `ratio` times speed, from output frame `from`, with
+/// linear interpolation and silence past the end. Returns true when the end was reached.
+fn read_pitched(data: &[f32], from: u64, ratio: f64, out: &mut [f32]) -> bool {
+    let frames = data.len() / 2;
+    let mut ended = false;
+    for (i, o) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let t = (from + i as u64) as f64 * ratio;
+        let k = t as usize;
+        if k + 1 >= frames {
+            *o = [0.0; 2];
+            ended = true;
+            continue;
+        }
+        let x = (t - k as f64) as f32;
+        for c in 0..2 {
+            o[c] = data[k * 2 + c] + (data[k * 2 + 2 + c] - data[k * 2 + c]) * x;
+        }
+    }
+    ended
+}
+
 /// xorshift64*: small, fast and the same everywhere, so a seed replays exactly.
 #[derive(Clone, Copy)]
 struct Rng(u64);
@@ -987,7 +1115,7 @@ struct Player {
     part: Vec<Ramp>,
     param_values: Vec<f32>,
     param_gain: Vec<f32>,
-    lowpass: Option<Lowpass>,
+    lowpass: Option<Filter>,
     sched: Vec<(u64, Action)>,
     go: Option<(usize, u64, u64)>,
     deferred_go: Option<(usize, Option<Timing>, i64)>,
@@ -1018,7 +1146,7 @@ impl Player {
             part: vec![Ramp { from: 1.0, to: 1.0, start: 0, len: 0 }; parts],
             param_values: cue.def.params.iter().map(|p| p.default).collect(),
             param_gain: vec![1.0; parts],
-            lowpass: has_lowpass.then(|| Lowpass::new(cue.rate, cue.rate as f32 / 2.0)),
+            lowpass: has_lowpass.then(|| Filter::lowpass(cue.rate, cue.rate as f32 / 2.0)),
             sched: Vec::with_capacity(SCHED_CAP),
             go: None,
             deferred_go: None,
