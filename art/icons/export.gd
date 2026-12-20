@@ -1,6 +1,6 @@
 extends SceneTree
 ## Exports the editor icons from art/icons (the sources, 512 x 512 SVG) for both engines:
-## Godot gets the SVGs under its class names in godot/icons; Unity gets 64 px PNGs under its component names in
+## Godot gets the SVGs under its class names in godot/demo/icons; Unity gets 64 px PNGs under its component names in
 ## unity/Editor/Icons. Run from the repository root: `mise run icons`.
 
 # source name -> [Godot class or "", Unity component or ""]
@@ -26,7 +26,7 @@ func _initialize() -> void:
 		var godot: String = NAMES[src][0]
 		var unity: String = NAMES[src][1]
 		if godot != "":
-			var f := FileAccess.open(root + "/godot/icons/" + godot + ".svg", FileAccess.WRITE)
+			var f := FileAccess.open(root + "/godot/demo/icons/" + godot + ".svg", FileAccess.WRITE)
 			f.store_string(svg)
 			f.close()
 		if unity != "":

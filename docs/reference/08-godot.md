@@ -5,7 +5,7 @@ The Godot binding is a GDExtension with the `Cuewerk` node, and the scene nodes 
 ## Setup
 
 1. Build the extension: `cargo build -p cuewerk-godot --release`.
-2. Copy [godot/demo/cuewerk.gdextension](../../godot/demo/cuewerk.gdextension) into your project and point its paths at the built library.
+2. Copy [godot/demo/cuewerk.gdextension](../../godot/demo/cuewerk.gdextension) and the [godot/demo/icons](../../godot/demo/icons) folder into your project, and point the library paths at the built library. The editor shows node icons only from files inside the project, so keep the `[icons]` paths under `res://`.
 3. Add a `Cuewerk` node (from code or the scene tree), wait one frame for it to be ready, and load a project. Or set the project setting `cuewerk/project` and use `Cuewerk.instance()` or the [scene nodes](12-scene-objects.md), which make the node when needed.
 
 ```gdscript

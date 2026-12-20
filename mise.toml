@@ -16,7 +16,7 @@ description = "Build the Godot extension and run the headless binding check in g
 run = ["cargo build -p cuewerk-godot", "godot --headless --path godot/demo --import || godot --headless --path godot/demo --import", "godot --headless --path godot/demo -s res://test.gd", "godot --headless --path godot/demo -s res://scene_test.gd", "CUEWERK_DEVICE=1 godot --headless --path godot/demo -s res://test.gd"]
 
 [tasks.icons]
-description = "Export the editor icons in art/icons to godot/icons (SVG) and unity/Editor/Icons (PNG)"
+description = "Export the editor icons in art/icons to godot/demo/icons (SVG) and unity/Editor/Icons (PNG)"
 run = "godot --headless --path godot/demo -s ../../art/icons/export.gd"
 
 [tasks.unity-plugin]
