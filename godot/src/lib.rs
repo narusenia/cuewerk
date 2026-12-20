@@ -5,6 +5,9 @@
 //! (ADR-0002, ADR-0003).
 //! Events become signals when they are heard, carrying the heard time they happened at.
 
+mod scene;
+
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -16,10 +19,38 @@ use godot::classes::native::AudioFrame;
 use godot_core::meta::RawPtr;
 use godot::prelude::*;
 
+pub use scene::{CuewerkCue, CuewerkListener3D, CuewerkPlayer, CuewerkSpeaker3D, CuewerkWait, CuewerkZone3D};
+
 struct CuewerkExtension;
 
+/// Project setting naming the project file the `Cuewerk` node loads and the editor's name pickers read.
+pub const PROJECT_SETTING: &str = "cuewerk/project";
+
 #[gdextension]
-unsafe impl ExtensionLibrary for CuewerkExtension {}
+unsafe impl ExtensionLibrary for CuewerkExtension {
+    fn on_stage_init(stage: InitStage) {
+        if stage == InitStage::Scene {
+            let mut ps = ProjectSettings::singleton();
+            if !ps.has_setting(PROJECT_SETTING) {
+                ps.set_setting(PROJECT_SETTING, &GString::new().to_variant());
+            }
+            ps.set_initial_value(PROJECT_SETTING, &GString::new().to_variant());
+            ps.set_as_basic(PROJECT_SETTING, true);
+            let info = vdict! {
+                "name" => PROJECT_SETTING,
+                "type" => VariantType::STRING.ord(),
+                "hint" => godot::register::info::PropertyHint::FILE.ord(),
+                "hint_string" => "*.kdl,*.cwp",
+            };
+            ps.add_property_info(&info);
+        }
+    }
+}
+
+thread_local! {
+    /// The `Cuewerk` node helpers talk to (main thread only).
+    static INSTANCE: RefCell<Option<Gd<Cuewerk>>> = const { RefCell::new(None) };
+}
 
 /// The stream Godot plays; hands its engine to the one playback it makes.
 #[derive(GodotClass)]
@@ -93,6 +124,13 @@ pub struct Cuewerk {
     /// Reload the project when its KDL or a sound file is saved (REQ-DATA-003). On by default in debug builds.
     #[export]
     hot_reload: bool,
+    /// Project file to load when the node starts; empty uses the project setting `cuewerk/project`.
+    #[export(file = "*.kdl,*.cwp")]
+    project_file: GString,
+    listener: Vector3,
+    /// Player objects from `play_cue`, by player id, for their signals.
+    players: HashMap<u32, Gd<CuewerkPlayer>>,
+
     hot: Option<cuewerk::reload::HotReload>,
     device_output: Option<cuewerk::device::Output>,
     ctl: Option<Controller>,
@@ -113,6 +151,10 @@ impl INode for Cuewerk {
             device_buffer: 0,
             device_exclusive: false,
             hot_reload: godot::classes::Os::singleton().is_debug_build(),
+            project_file: GString::new(),
+            listener: Vector3::ZERO,
+            players: HashMap::new(),
+
             hot: None,
             device_output: None,
             ctl: None,
@@ -126,37 +168,22 @@ impl INode for Cuewerk {
     }
 
     fn ready(&mut self) {
-        let device = if self.device {
-            cuewerk::device::Device::default_output()
-                .inspect_err(|e| godot_error!("cuewerk: {e}; using Godot's mixer"))
-                .ok()
-                .map(|mut d| {
-                    d.set_buffer_frames(self.device_buffer.max(0) as u32);
-                    d.set_exclusive(self.device_exclusive);
-                    d
-                })
-        } else {
-            None
-        };
-        let rate = device.as_ref().map_or(AudioServer::singleton().get_mix_rate() as u32, |d| d.rate());
-        let (engine, ctl) = engine::new(rate);
-        let lib = Arc::new(Library::new(rate));
-        self._worker = Some(lib.spawn_worker());
-        self.lib = Some(lib);
-        self.ctl = Some(ctl);
-        if let Some(d) = device {
-            match d.start(engine) {
-                Ok(out) => self.device_output = Some(out),
-                Err(e) => godot_error!("cuewerk: {e}"),
+        let me = self.to_gd();
+        INSTANCE.with_borrow_mut(|i| {
+            if i.as_ref().is_none_or(|g| !g.is_instance_valid()) {
+                *i = Some(me);
             }
-            return;
-        }
-        let stream = Gd::from_init_fn(|base| CuewerkStream { engine: Mutex::new(Some(engine)), base });
-        let mut player = AudioStreamPlayer::new_alloc();
-        player.set_stream(&stream);
-        player.set_bus(&self.output);
-        self.base_mut().add_child(&player);
-        player.play();
+        });
+        self.ensure();
+    }
+
+    fn exit_tree(&mut self) {
+        let me = self.to_gd();
+        INSTANCE.with_borrow_mut(|i| {
+            if i.as_ref() == Some(&me) {
+                *i = None;
+            }
+        });
     }
 
     fn process(&mut self, _delta: f64) {
@@ -219,6 +246,47 @@ impl Cuewerk {
     /// The project was reloaded after a save (`hot_reload`); `error` is "" or why the old content plays on.
     #[signal]
     fn reloaded(error: GString);
+    /// A sound from `play_sound` or `play_sound_at` ended or was stopped.
+    #[signal]
+    fn sound_ended(id: i64);
+
+    /// The `Cuewerk` node in use: the first one that entered the tree, or else a new one, added to the scene root
+    /// and loading the project setting `cuewerk/project`. Speakers, listeners, cues and zones use it.
+    #[func]
+    pub fn instance() -> Gd<Cuewerk> {
+        if let Some(g) = Self::existing() {
+            return g;
+        }
+        let mut cw = Cuewerk::new_alloc();
+        cw.set_name("Cuewerk");
+        cw.bind_mut().ensure();
+        INSTANCE.with_borrow_mut(|i| *i = Some(cw.clone()));
+        if let Some(tree) = godot::classes::Engine::singleton().get_main_loop().and_then(|l| l.try_cast::<godot::classes::SceneTree>().ok())
+            && let Some(mut root) = tree.get_root()
+        {
+            root.call_deferred("add_child", &[cw.to_variant()]);
+        }
+        cw
+    }
+
+    /// Starts a cue or ambience and returns its player object (signals and calls without ids), or null.
+    #[func]
+    pub fn play_cue(&mut self, cue: GString) -> Option<Gd<CuewerkPlayer>> {
+        let id = self.play(cue);
+        if id < 0 {
+            return None;
+        }
+        let p = CuewerkPlayer::new(id as u32, self.to_gd());
+        self.players.insert(id as u32, p.clone());
+        Some(p)
+    }
+
+    /// Stops a sound from `play_sound` or `play_sound_at`, fading out over `fade_secs`; looping sounds play until
+    /// stopped.
+    #[func]
+    pub fn stop_sound(&mut self, id: i64, #[opt(default = 0.05)] fade_secs: f64) -> bool {
+        self.call(|c| c.stop_sound(id as u32, fade_secs))
+    }
 
     /// Sets the key for cwpacks encrypted with a key (32 bytes; empty clears it). Call it before `load_project`.
     #[func]
@@ -239,6 +307,7 @@ impl Cuewerk {
     /// Returns "" or the error.
     #[func]
     fn load_project(&mut self, path: GString) -> GString {
+        self.ensure();
         let (Some(lib), Some(ctl)) = (&self.lib, &mut self.ctl) else { return "cuewerk: not ready yet".into() };
         let path = ProjectSettings::singleton().globalize_path(&path).to_string();
         match engine::load_project(lib, std::path::Path::new(&path)) {
@@ -323,25 +392,29 @@ impl Cuewerk {
     fn seek(&mut self, player: i64, secs: f64) -> bool {
         self.call(|c| c.seek(player as u32, secs))
     }
+    /// Plays a sound. Returns an id for `stop_sound`, or -1.
     #[func]
-    fn play_sound(&mut self, sound: GString) -> bool {
-        self.call(|c| c.play_sound(&sound.to_string()))
+    pub fn play_sound(&mut self, sound: GString) -> i64 {
+        let mut id = -1;
+        self.call(|c| c.play_sound(&sound.to_string()).map(|i| id = i as i64));
+        id
     }
     /// Plays a sound at `position`, panned and faded for the listener (see `set_listener`).
     #[func]
-    fn play_sound_at(&mut self, sound: GString, position: Vector3) -> i64 {
+    pub fn play_sound_at(&mut self, sound: GString, position: Vector3) -> i64 {
         let mut id = -1;
         self.call(|c| c.play_sound_at(&sound.to_string(), position.to_array()).map(|i| id = i as i64));
         id
     }
     /// Moves a sound from `play_sound_at` (by the id it returned); nothing happens once it has ended.
     #[func]
-    fn move_sound(&mut self, id: i64, position: Vector3) -> bool {
+    pub fn move_sound(&mut self, id: i64, position: Vector3) -> bool {
         self.call(|c| c.move_sound(id as u32, position.to_array()))
     }
     /// Where the listener is and which way is its right (e.g. the camera's `global_basis.x`).
     #[func]
-    fn set_listener(&mut self, position: Vector3, right: Vector3) {
+    pub fn set_listener(&mut self, position: Vector3, right: Vector3) {
+        self.listener = position;
         if let Some(c) = &mut self.ctl {
             let _ = c.set_listener(position.to_array(), right.to_array());
         }
@@ -391,6 +464,56 @@ impl Cuewerk {
 }
 
 impl Cuewerk {
+    /// Starts the engine and its output once; loads `project_file` (or the project setting) if set.
+    fn ensure(&mut self) {
+        if self.ctl.is_some() {
+            return;
+        }
+        let device = if self.device {
+            cuewerk::device::Device::default_output()
+                .inspect_err(|e| godot_error!("cuewerk: {e}; using Godot's mixer"))
+                .ok()
+                .map(|mut d| {
+                    d.set_buffer_frames(self.device_buffer.max(0) as u32);
+                    d.set_exclusive(self.device_exclusive);
+                    d
+                })
+        } else {
+            None
+        };
+        let rate = device.as_ref().map_or(AudioServer::singleton().get_mix_rate() as u32, |d| d.rate());
+        let (engine, ctl) = engine::new(rate);
+        let lib = Arc::new(Library::new(rate));
+        self._worker = Some(lib.spawn_worker());
+        self.lib = Some(lib);
+        self.ctl = Some(ctl);
+        match device {
+            Some(d) => match d.start(engine) {
+                Ok(out) => self.device_output = Some(out),
+                Err(e) => godot_error!("cuewerk: {e}"),
+            },
+            None => {
+                let stream = Gd::from_init_fn(|base| CuewerkStream { engine: Mutex::new(Some(engine)), base });
+                let mut player = AudioStreamPlayer::new_alloc();
+                player.set_stream(&stream);
+                player.set_bus(&self.output);
+                // Starts when it enters the tree: this node may not be in it yet (see `instance`).
+                player.set_autoplay(true);
+                self.base_mut().add_child(&player);
+            }
+        }
+        let path = match self.project_file.is_empty() {
+            true => ProjectSettings::singleton().get_setting(PROJECT_SETTING).try_to::<GString>().unwrap_or_default(),
+            false => self.project_file.clone(),
+        };
+        if !path.is_empty() {
+            let e = self.load_project(path);
+            if !e.is_empty() {
+                godot_error!("{e}");
+            }
+        }
+    }
+
     fn call(&mut self, f: impl FnOnce(&mut Controller) -> Result<(), engine::Error>) -> bool {
         match self.ctl.as_mut().map(f) {
             Some(Ok(())) => true,
@@ -402,7 +525,21 @@ impl Cuewerk {
         }
     }
 
+    /// The node in use, without making one (for stopping while the tree shuts down).
+    pub fn existing() -> Option<Gd<Cuewerk>> {
+        INSTANCE.with_borrow(|i| i.clone()).filter(|g| g.is_instance_valid())
+    }
+
+    /// Where the listener is (from `set_listener`).
+    pub fn listener_position(&self) -> Vector3 {
+        self.listener
+    }
+
     fn emit(&mut self, e: Event, rate: f64) {
+        if let EventKind::SoundEnded(id) = e.kind {
+            self.base_mut().emit_signal("sound_ended", &[(id as i64).to_variant()]);
+            return;
+        }
         let p = e.player as i64;
         let t = e.frame as f64 / rate;
         let cue = self.cues.get(&e.player).cloned();
@@ -422,8 +559,18 @@ impl Cuewerk {
                 self.cues.remove(&e.player);
                 ("ended", vec![p.to_variant()])
             }
+            EventKind::SoundEnded(_) => unreachable!(),
         };
-        self.base_mut().emit_signal(name, &args);
+        let player = match e.kind {
+            EventKind::Ended => self.players.remove(&e.player),
+            _ => self.players.get(&e.player).cloned(),
+        };
+        // Handlers may call back into this node: emit through `base_mut`, which allows that.
+        let mut base = self.base_mut();
+        base.emit_signal(name, &args);
+        if let Some(mut pl) = player {
+            CuewerkPlayer::deliver(&mut pl, name, &args[1..], e.kind);
+        }
     }
 }
 
