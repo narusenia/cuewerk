@@ -724,6 +724,10 @@ impl Engine {
                 });
                 m.carry = carry;
                 m.listener = self.mixer.listener;
+                // The new project's near and far may differ.
+                for i in 0..m.voices.len() {
+                    m.place(i);
+                }
                 let old = std::mem::replace(&mut self.mixer, m);
                 let _ = self.trash.push(Trash::Mixer(old));
                 return;

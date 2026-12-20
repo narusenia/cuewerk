@@ -150,3 +150,22 @@ fn sounds_that_cannot_play_on_still_report_their_end() {
     let e = engine::load_project(&Library::new(RATE), &dir.path().join("e.kdl")).err().unwrap();
     assert!(e.to_string().contains("empty"), "{e}");
 }
+
+#[test]
+fn positioned_sounds_take_the_new_distances_after_a_project_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut eng, mut ctl) = looping(dir.path(), "");
+    std::fs::write(dir.path().join("p.kdl"), "cuewerk 1\nsound \"hum\" \"a.wav\" loop=#true near=1 far=100\n").unwrap();
+    let pr = engine::load_project(&Library::new(RATE), &dir.path().join("p.kdl")).unwrap();
+    ctl.reload(&pr).unwrap();
+    ctl.play_sound_at("hum", [0.0, 0.0, 10.0]).unwrap();
+    let mut out = vec![0.0; 100 * 2];
+    eng.render(&mut out);
+    assert!(out[0] > 0.1, "{}", out[0]);
+    // Now silent from 5 on: the sound at 10 must go quiet without moving.
+    std::fs::write(dir.path().join("q.kdl"), "cuewerk 1\nsound \"hum\" \"a.wav\" loop=#true near=1 far=5\n").unwrap();
+    let pr = engine::load_project(&Library::new(RATE), &dir.path().join("q.kdl")).unwrap();
+    ctl.reload(&pr).unwrap();
+    eng.render(&mut out);
+    assert!(out.iter().all(|v| *v == 0.0), "{}", out[0]);
+}
