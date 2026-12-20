@@ -7,6 +7,7 @@ namespace Cuewerk
 {
     /// <summary>Plays a project sound here, panned and faded for the <see cref="CuewerkListener"/>, following
     /// this transform as it moves. A sound with <c>loop=#true</c> keeps going until <see cref="Stop"/>.</summary>
+    [Icon("Packages/com.cuewerk.cuewerk/Editor/Icons/CuewerkSpeaker.png")]
     [AddComponentMenu("Cuewerk/Cuewerk Speaker")]
     public sealed class CuewerkSpeaker : MonoBehaviour
     {

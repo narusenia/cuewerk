@@ -4,6 +4,7 @@ using UnityEngine;
 namespace Cuewerk
 {
     /// <summary>Hears for positioned sounds (<see cref="CuewerkSpeaker"/>): put it on the camera or the player.</summary>
+    [Icon("Packages/com.cuewerk.cuewerk/Editor/Icons/CuewerkListener.png")]
     [AddComponentMenu("Cuewerk/Cuewerk Listener")]
     public sealed class CuewerkListener : MonoBehaviour
     {

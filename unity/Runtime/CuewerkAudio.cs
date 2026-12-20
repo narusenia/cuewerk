@@ -13,6 +13,7 @@ namespace Cuewerk
     /// <see cref="CuewerkZone"/>), which find this one through <see cref="Instance"/>. Events fire from Update
     /// when they are heard, with the heard time they happened at (on the <see cref="HeardTime"/> scale).
     /// </summary>
+    [Icon("Packages/com.cuewerk.cuewerk/Editor/Icons/CuewerkAudio.png")]
     [RequireComponent(typeof(AudioSource))]
     public sealed unsafe class CuewerkAudio : MonoBehaviour
     {

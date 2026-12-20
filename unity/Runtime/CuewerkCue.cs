@@ -5,6 +5,7 @@ namespace Cuewerk
 {
     /// <summary>Plays a cue or ambience while this component is alive. Drive it with <see cref="SetState"/> and
     /// <see cref="SetParam"/>, or anything else through <see cref="Player"/>.</summary>
+    [Icon("Packages/com.cuewerk.cuewerk/Editor/Icons/CuewerkCue.png")]
     [AddComponentMenu("Cuewerk/Cuewerk Cue")]
     public sealed class CuewerkCue : MonoBehaviour
     {

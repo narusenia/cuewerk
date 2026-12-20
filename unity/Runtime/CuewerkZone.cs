@@ -6,6 +6,7 @@ namespace Cuewerk
     /// <summary>A sphere that drives a <see cref="CuewerkCue"/> by how close the listener is: <see cref="param"/>
     /// goes from 1 within <see cref="radius"/> to 0 at <c>radius + blend</c>, and states switch when the listener
     /// crosses <see cref="radius"/>.</summary>
+    [Icon("Packages/com.cuewerk.cuewerk/Editor/Icons/CuewerkZone.png")]
     [AddComponentMenu("Cuewerk/Cuewerk Zone")]
     public sealed class CuewerkZone : MonoBehaviour
     {
