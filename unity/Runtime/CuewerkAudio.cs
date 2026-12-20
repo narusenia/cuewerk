@@ -22,14 +22,19 @@ namespace Cuewerk
         static CuewerkAudio instance;
 
         /// <summary>The CuewerkAudio in use: the first one awake, or one found in the scene, or else a new one on
-        /// its own GameObject (which then has no project until <see cref="LoadProject"/>).</summary>
+        /// its own GameObject that outlives scene loads (which then has no project until <see cref="LoadProject"/>).</summary>
         public static CuewerkAudio Instance
         {
             get
             {
                 if (instance != null) return instance;
                 var found = FindFirstObjectByType<CuewerkAudio>();
-                if (found == null) found = new GameObject("Cuewerk", typeof(AudioSource), typeof(CuewerkAudio)).GetComponent<CuewerkAudio>();
+                if (found == null)
+                {
+                    found = new GameObject("Cuewerk", typeof(AudioSource), typeof(CuewerkAudio)).GetComponent<CuewerkAudio>();
+                    // Made on demand: outlives scene loads, as the music it plays should.
+                    if (Application.isPlaying) DontDestroyOnLoad(found.gameObject);
+                }
                 found.Ensure();
                 return instance;
             }
@@ -425,7 +430,8 @@ namespace Cuewerk
                 buf = new byte[n];
                 fixed (byte* p = b) fixed (byte* o = buf) n = NativeMethods.cw_project_names(p, b.Length, o, buf.Length);
             }
-            return Encoding.UTF8.GetString(buf, 0, n);
+            // The file may have changed between the two calls.
+            return n < 0 ? null : Encoding.UTF8.GetString(buf, 0, Math.Min(n, buf.Length));
         }
 
         /// <summary>Offset that cancels the median tap error against a click (taps in beats).</summary>

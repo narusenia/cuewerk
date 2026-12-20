@@ -13,12 +13,12 @@ In the editor, speakers, listeners and zones show their icon in the 3D view (Uni
 
 ## The engine instance
 
-Scene objects use the first `Cuewerk` node or `CuewerkAudio` component in the scene. When there is none, one is made and loads the project named here:
+Scene objects use the first `Cuewerk` node or `CuewerkAudio` component in the scene, or make one when there is none. The one they make is kept across scene changes.
 
 | | Where the project is named |
 |---|---|
-| Godot | Project setting `cuewerk/project`, or the node's `project_file` property. |
-| Unity | The `projectFile` field of a `CuewerkAudio` in the scene; a relative path is under StreamingAssets. |
+| Godot | Project setting `cuewerk/project`, or the node's `project_file` property. A node made on demand loads the setting. |
+| Unity | The `projectFile` field of a `CuewerkAudio` you put in the first scene (a relative path is under StreamingAssets). One made on demand has no project until `LoadProject`; to keep yours across scenes, call `DontDestroyOnLoad` on it. |
 
 From code: `Cuewerk.instance()` in Godot, `CuewerkAudio.Instance` in Unity.
 
