@@ -13,7 +13,7 @@ run = "cargo run --release --"
 [tasks.godot-test]
 description = "Build the Godot extension and run the headless binding check in godot/demo (REQ-BIND-001)"
 # The first import of a fresh checkout crashes on exit with gdext 0.5.6 on Godot 4.8 (any registered class); the retry passes.
-run = ["cargo build -p cuewerk-godot", "godot --headless --path godot/demo --import || godot --headless --path godot/demo --import", "godot --headless --path godot/demo -s res://test.gd", "CUEWERK_DEVICE=1 godot --headless --path godot/demo -s res://test.gd"]
+run = ["cargo build -p cuewerk-godot", "godot --headless --path godot/demo --import || godot --headless --path godot/demo --import", "godot --headless --path godot/demo -s res://test.gd", "godot --headless --path godot/demo -s res://scene_test.gd", "CUEWERK_DEVICE=1 godot --headless --path godot/demo -s res://test.gd"]
 
 [tasks.unity-plugin]
 description = "Build the native library for the Unity package (macOS) into unity/Plugins/macOS"

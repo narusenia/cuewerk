@@ -193,6 +193,8 @@ struct Mixer {
     master: usize,
     key: Vec<f32>,
     voices: Vec<Voice>,
+    /// From a previous project's sound indexes to this one's, by name (built on the game thread).
+    carry: Vec<Option<usize>>,
     /// Per sound: what its variations have played so far.
     picks: Vec<Picks>,
     param_values: Vec<f32>,
@@ -244,8 +246,10 @@ impl Picks {
 
 /// A playing sound effect.
 struct Voice {
-    /// From `play_sound_at`, for moving it; 0 for plain sounds.
+    /// From `play_sound` or `play_sound_at`, for moving and stopping it.
     id: u32,
+    /// Frames left of a fade-out from `stop_sound`, and its length; (0, 0) while playing on.
+    fade: (u32, u32),
     sound: usize,
     /// Which of the sound's files, its drawn gain and its playback rate (from the drawn pitch).
     clip: usize,
@@ -325,6 +329,7 @@ impl Mixer {
             master: def.master(),
             key: vec![0.0; MAX_BLOCK * 2],
             voices: Vec::with_capacity(VOICE_CAP),
+            carry: vec![],
             picks: def
                 .sounds
                 .iter()
@@ -384,28 +389,48 @@ impl Mixer {
         }
     }
 
-    fn mix_voices(&mut self, n: usize) {
+    fn mix_voices(&mut self, n: usize, frame: u64, ev: &mut Producer<Event>) {
         let mut i = 0;
         while i < self.voices.len() {
-            let Voice { sound: s, clip: c, gain: drawn, ratio, frame: pos, lr, .. } = self.voices[i];
+            let Voice { id, sound: s, clip: c, gain: drawn, ratio, frame: pos, lr, fade, .. } = self.voices[i];
             let (clips, gain) = &self.project.sounds[s];
             let clip = &clips[c];
-            let b = self.project.def.sounds[s].bus;
+            let def = &self.project.def.sounds[s];
             let key = &mut self.key[..n * 2];
-            let ended = match clip {
-                Clip::Memory(d) if ratio != 1.0 => read_pitched(d, pos, ratio, key),
+            let mut ended = match clip {
+                Clip::Memory(d) if ratio != 1.0 => read_pitched(d, pos, ratio, def.looped, key),
+                _ if def.looped => {
+                    // Round and round on the file's own length, as ambience beds do.
+                    let len = clip.frames();
+                    let mut done = 0;
+                    while done < n {
+                        let at = (pos + done as u64) % len;
+                        let k = (n - done).min((len - at) as usize);
+                        clip.read(at, &mut key[done * 2..(done + k) * 2]);
+                        done += k;
+                    }
+                    false
+                }
                 _ => {
                     clip.read(pos, key);
                     pos + n as u64 >= clip.frames()
                 }
             };
             let g = gain * drawn;
-            for (o, v) in self.bufs[b][..n * 2].as_chunks_mut::<2>().0.iter_mut().zip(key.as_chunks::<2>().0) {
-                o[0] += v[0] * g * lr[0];
-                o[1] += v[1] * g * lr[1];
+            let (left, len) = fade;
+            for (k, (o, v)) in self.bufs[def.bus][..n * 2].as_chunks_mut::<2>().0.iter_mut().zip(key.as_chunks::<2>().0).enumerate() {
+                let f = if len == 0 { 1.0 } else { left.saturating_sub(k as u32) as f32 / len as f32 };
+                o[0] += v[0] * g * lr[0] * f;
+                o[1] += v[1] * g * lr[1] * f;
+            }
+            if len > 0 {
+                ended |= left <= n as u32;
+                self.voices[i].fade.0 = left.saturating_sub(n as u32);
             }
             if ended {
                 self.voices.swap_remove(i);
+                // shortcut: drops the event when the game has not polled for 4096 of them.
+                let _ = ev.push(Event { player: 0, frame, song: 0, kind: EventKind::SoundEnded(id) });
             } else {
                 self.voices[i].frame += n as u64;
                 i += 1;
@@ -486,6 +511,8 @@ pub enum EventKind {
     /// An `at_bar` call came due.
     Due(u64),
     Ended,
+    /// A sound from `play_sound` or `play_sound_at` ended or was stopped (`player` is 0).
+    SoundEnded(u32),
 }
 
 enum Command {
@@ -502,6 +529,8 @@ enum Command {
     Mixer(Box<Mixer>),
     Sound { sound: usize, id: u32, at: Option<[f32; 3]> },
     MoveSound(u32, [f32; 3]),
+    /// Sound id and fade-out frames.
+    StopSound(u32, u32),
     Listener([f32; 3], [f32; 3]),
     ProjectParam(usize, f32),
     BusVolume(usize, f32),
@@ -665,7 +694,7 @@ impl Engine {
                     i += 1;
                 }
             }
-            self.mixer.mix_voices(n);
+            self.mixer.mix_voices(n, self.frame, &mut self.events);
             self.mixer.finish(chunk);
             self.frame += n as u64;
         }
@@ -674,10 +703,19 @@ impl Engine {
     fn apply(&mut self, cmd: Command) {
         match cmd {
             Command::Mixer(mut m) => {
-                // Keep the voices of the old mixer only if they index the same sounds.
-                if Arc::ptr_eq(&m.project, &self.mixer.project) {
-                    std::mem::swap(&mut m.voices, &mut self.mixer.voices);
-                }
+                // Playing sounds go on in the new mixer when it has a sound of the same name (looping speakers
+                // survive a reload); `carry` maps old sound indexes to new ones.
+                std::mem::swap(&mut m.voices, &mut self.mixer.voices);
+                let carry = std::mem::take(&mut m.carry);
+                m.voices.retain_mut(|v| match carry.get(v.sound).copied().flatten() {
+                    Some(s) => {
+                        v.sound = s;
+                        v.clip = v.clip.min(m.project.sounds[s].0.len() - 1);
+                        true
+                    }
+                    None => false,
+                });
+                m.carry = carry;
                 m.listener = self.mixer.listener;
                 let old = std::mem::replace(&mut self.mixer, m);
                 let _ = self.trash.push(Trash::Mixer(old));
@@ -691,8 +729,14 @@ impl Engine {
                     let clip = p.next(def.order);
                     let gain = db_to_lin(p.rng.range((def.vary_gain_db.0 as f64, def.vary_gain_db.1 as f64)) as f32);
                     let ratio = 2f64.powf(p.rng.range((def.pitch.0 as f64, def.pitch.1 as f64)) / 12.0);
-                    m.voices.push(Voice { id, sound, clip, gain, ratio, frame: 0, lr: [1.0, 1.0], at });
+                    m.voices.push(Voice { id, fade: (0, 0), sound, clip, gain, ratio, frame: 0, lr: [1.0, 1.0], at });
                     m.place(m.voices.len() - 1);
+                }
+                return;
+            }
+            Command::StopSound(id, frames) => {
+                if let Some(v) = self.mixer.voices.iter_mut().find(|v| v.id == id && v.fade.1 == 0) {
+                    v.fade = (frames, frames);
                 }
                 return;
             }
@@ -735,7 +779,7 @@ impl Engine {
             _ => {}
         }
         let id = match &cmd {
-            Command::Play(_) | Command::Mixer(_) | Command::Sound { .. } | Command::MoveSound(..) | Command::Listener(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => 0,
+            Command::Play(_) | Command::Mixer(_) | Command::Sound { .. } | Command::StopSound(..) | Command::MoveSound(..) | Command::Listener(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => 0,
             Command::Stop(id) | Command::State(id, _) | Command::Param(id, ..) | Command::AtBar(id, ..) => *id,
             Command::Stinger(id, ..) | Command::Seek(id, _) => *id,
             Command::Go { id, .. } | Command::Part { id, .. } | Command::Duck { id, .. } => *id,
@@ -749,7 +793,7 @@ impl Engine {
         let Some(p) = self.players.iter_mut().find(|p| p.id == id) else { return };
         let ev = &mut self.events;
         match cmd {
-            Command::Play(_) | Command::Mixer(_) | Command::Sound { .. } | Command::MoveSound(..) | Command::Listener(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => {
+            Command::Play(_) | Command::Mixer(_) | Command::Sound { .. } | Command::StopSound(..) | Command::MoveSound(..) | Command::Listener(..) | Command::ProjectParam(..) | Command::BusVolume(..) | Command::Reload(_) => {
                 unreachable!()
             }
             Command::Stop(_) => {
@@ -882,7 +926,8 @@ impl Controller {
 
     /// Switches the buses, project parameters and sounds to `project`'s (REQ-CORE-003).
     pub fn set_project(&mut self, project: &Arc<LoadedProject>) -> Result<(), Error> {
-        let (m, taps) = Mixer::build(project);
+        let (mut m, taps) = Mixer::build(project);
+        m.carry = self.project.def.sounds.iter().map(|s| project.def.sound(&s.name)).collect();
         self.send(Command::Mixer(m))?;
         self.project = Arc::clone(project);
         self.taps = taps;
@@ -918,17 +963,32 @@ impl Controller {
     }
 
     /// Plays a sound effect from the project on its bus, now.
-    pub fn play_sound(&mut self, sound: &str) -> Result<(), Error> {
+    /// Returns an id for `stop_sound`; `EventKind::SoundEnded` brings it back when the sound ends.
+    pub fn play_sound(&mut self, sound: &str) -> Result<u32, Error> {
         let s = self.project_lookup("sound", sound, Project::sound)?;
-        self.send(Command::Sound { sound: s, id: 0, at: None })
+        let id = self.sound_id();
+        self.send(Command::Sound { sound: s, id, at: None })?;
+        Ok(id)
+    }
+
+    fn sound_id(&mut self) -> u32 {
+        let id = self.next_sound;
+        self.next_sound = self.next_sound.wrapping_add(1).max(1);
+        id
+    }
+
+    /// Stops a sound from `play_sound` or `play_sound_at`, fading out over `fade_secs` (looping sounds play until
+    /// stopped). Nothing happens once it has ended.
+    pub fn stop_sound(&mut self, id: u32, fade_secs: f64) -> Result<(), Error> {
+        let frames = (fade_secs.max(0.0) * self.clock.rate() as f64).round() as u32;
+        self.send(Command::StopSound(id, frames.max(1)))
     }
 
     /// Plays a sound effect at `position`, panned and faded for the listener (REQ-AMB-005). Returns an id for
     /// `move_sound`.
     pub fn play_sound_at(&mut self, sound: &str, position: [f32; 3]) -> Result<u32, Error> {
         let s = self.project_lookup("sound", sound, Project::sound)?;
-        let id = self.next_sound;
-        self.next_sound = self.next_sound.wrapping_add(1).max(1);
+        let id = self.sound_id();
         self.send(Command::Sound { sound: s, id, at: Some(position) })?;
         Ok(id)
     }
@@ -1055,11 +1115,20 @@ fn random_seed() -> u64 {
 
 /// Fills `out` from in-memory stereo `data` played at `ratio` times speed, from output frame `from`, with
 /// linear interpolation and silence past the end. Returns true when the end was reached.
-fn read_pitched(data: &[f32], from: u64, ratio: f64, out: &mut [f32]) -> bool {
+fn read_pitched(data: &[f32], from: u64, ratio: f64, looped: bool, out: &mut [f32]) -> bool {
     let frames = data.len() / 2;
     let mut ended = false;
     for (i, o) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
         let t = (from + i as u64) as f64 * ratio;
+        if looped {
+            let t = t % frames as f64;
+            let k = (t as usize).min(frames - 1);
+            let (k1, x) = ((k + 1) % frames, (t - k as f64) as f32);
+            for c in 0..2 {
+                o[c] = data[k * 2 + c] + (data[k1 * 2 + c] - data[k * 2 + c]) * x;
+            }
+            continue;
+        }
         let k = t as usize;
         if k + 1 >= frames {
             *o = [0.0; 2];

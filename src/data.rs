@@ -238,6 +238,8 @@ pub struct Sound {
     /// silence at `far`; none without `far`.
     pub near: f32,
     pub far: Option<f32>,
+    /// Plays round and round until stopped (`stop_sound`).
+    pub looped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -526,7 +528,7 @@ impl Parser<'_> {
                     pr.params.push(ProjectParam { name, default, targets });
                 }
                 "sound" => {
-                    self.allow(n, &["gain", "bus", "near", "far", "order", "seed"])?;
+                    self.allow(n, &["gain", "bus", "near", "far", "order", "seed", "loop"])?;
                     let name = self.arg_str(n, 0)?.to_string();
                     if pr.sound(&name).is_some() {
                         return self.err(n, format!("sound \"{name}\" is defined twice"));
@@ -577,7 +579,11 @@ impl Parser<'_> {
                     let f = |r: (f64, f64)| (r.0 as f32, r.1 as f32);
                     let vary_gain_db = f(self.range(n, "gain", (0.0, 0.0))?);
                     let pitch = f(self.range(n, "pitch", (0.0, 0.0))?);
-                    pr.sounds.push(Sound { name, files, order, vary_gain_db, pitch, seed, bus, gain_db: self.gain(n)?, near, far });
+                    let looped = match n.get("loop") {
+                        None => false,
+                        Some(v) => v.as_bool().ok_or_else(|| self.err::<()>(n, "loop is #true or #false").unwrap_err())?,
+                    };
+                    pr.sounds.push(Sound { name, files, order, vary_gain_db, pitch, seed, bus, gain_db: self.gain(n)?, near, far, looped });
                 }
                 "cue" | "ambience" => {
                     let cue = if n.name().value() == "cue" { self.cue(n, &pr)? } else { self.ambience(n, &pr)? };

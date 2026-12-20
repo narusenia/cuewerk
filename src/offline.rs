@@ -198,7 +198,7 @@ pub fn apply(ctl: &mut engine::Controller, id: u32, op: &OpKind) -> Result<(), e
         OpKind::Duck { db, hold, release, at } => ctl.duck(id, *db, *hold, *release, *at),
         OpKind::Seek(s) => ctl.seek(id, *s),
         OpKind::Stop => ctl.stop(id),
-        OpKind::Sound(s) => ctl.play_sound(s),
+        OpKind::Sound(s) => ctl.play_sound(s).map(|_| ()),
         OpKind::ProjectParam(p, v) => ctl.set_project_param(p, *v),
         OpKind::BusVolume(b, db) => ctl.set_bus_volume(b, *db),
     }

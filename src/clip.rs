@@ -338,6 +338,7 @@ fn resample(data: &[f32], from: u32, to: u32) -> Result<Vec<f32>, String> {
 }
 
 /// Decodes a whole file into stereo frames at its own rate (for packing).
+#[cfg(feature = "encode")]
 pub(crate) fn decode_file(path: &Path) -> Result<(u32, Vec<f32>), String> {
     let mut d = SeqDecoder::open(path, None)?;
     Ok((d.rate, d.read_all()))

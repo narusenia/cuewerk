@@ -52,7 +52,7 @@ cue "c" bpm=120 bus="Music" {
         let mut got = vec![0.0f32; expect.len()];
         for (i, chunk) in got.chunks_mut(1000).enumerate() {
             match i * 500 {
-                8000 => assert_eq!(cw_play_sound(sys, "boom".as_ptr(), 4), 0),
+                8000 => assert!(cw_play_sound(sys, "boom".as_ptr(), 4) > 0),
                 16000 => assert_eq!(cw_set_project_param(sys, "far".as_ptr(), 3, 0.7), 0),
                 _ => {}
             }

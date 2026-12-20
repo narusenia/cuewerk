@@ -39,6 +39,8 @@ pub const CW_MARKER: u32 = 3;
 pub const CW_SCHEDULED: u32 = 4;
 pub const CW_DUE: u32 = 5;
 pub const CW_ENDED: u32 = 6;
+/// A sound ended or was stopped: its id in `value`, `player` 0.
+pub const CW_SOUND_ENDED: u32 = 7;
 
 /// One event. `value`: the beat, bar or token; for SCHEDULED the bar. `index`: the section for SECTION and
 /// SCHEDULED, the marker for MARKER (its section in `value`), else -1. `frame` is the engine frame; it is heard
@@ -63,6 +65,7 @@ fn convert(e: &Event) -> CwEvent {
         EventKind::Scheduled { section, bar } => (CW_SCHEDULED, bar, section as i32),
         EventKind::Due(t) => (CW_DUE, t as i64, -1),
         EventKind::Ended => (CW_ENDED, 0, -1),
+        EventKind::SoundEnded(id) => (CW_SOUND_ENDED, id as i64, -1),
     };
     CwEvent { player: e.player, kind, value, index, frame: e.frame, song: e.song }
 }
@@ -433,7 +436,7 @@ pub unsafe extern "C" fn cw_stop(sys: *mut CwSystem, player: u32) -> i32 {
     status(s, r)
 }
 
-/// Plays a project sound effect on its bus, now.
+/// Plays a project sound effect on its bus, now. Returns an id for `cw_stop_sound`, or -1.
 ///
 /// # Safety
 /// `sys` from `cw_new`; `name` points to `len` bytes.
@@ -441,7 +444,46 @@ pub unsafe extern "C" fn cw_stop(sys: *mut CwSystem, player: u32) -> i32 {
 pub unsafe extern "C" fn cw_play_sound(sys: *mut CwSystem, name: *const u8, len: i32) -> i32 {
     let s = unsafe { self::sys(sys) };
     let r = s.ctl.play_sound(unsafe { text(name, len) });
+    sound_id(s, r)
+}
+
+fn sound_id(s: &mut CwSystem, r: Result<u32, engine::Error>) -> i32 {
+    match r {
+        Ok(id) => id as i32 & i32::MAX,
+        Err(e) => {
+            s.error = e.to_string();
+            -1
+        }
+    }
+}
+
+/// Stops a sound from `cw_play_sound` or `cw_play_sound_at` by its id, fading out over `fade_secs`; looping
+/// sounds play until stopped. A `CW_SOUND_ENDED` event follows.
+///
+/// # Safety
+/// `sys` from `cw_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_stop_sound(sys: *mut CwSystem, id: i32, fade_secs: f64) -> i32 {
+    let s = unsafe { self::sys(sys) };
+    let r = s.ctl.stop_sound(id as u32, fade_secs);
     status(s, r)
+}
+
+/// Copies every name in the KDL project at `path` (UTF-8, `path_len` bytes) into `buf` as `kind\tscope\tname`
+/// lines, for editor pickers, and returns the full length in bytes; -1 if the file does not parse (the error
+/// goes to `buf` instead). Sound files are not opened. Needs no system.
+///
+/// # Safety
+/// `path` points to `path_len` bytes; `buf` holds `cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cw_project_names(path: *const u8, path_len: i32, buf: *mut u8, cap: i32) -> i32 {
+    match cuewerk::data::read_file(std::path::Path::new(unsafe { text(path, path_len) })) {
+        Ok(p) => copy_out(&cuewerk::names::listing(&p), buf, cap),
+        Err(e) => {
+            copy_out(&e.to_string(), buf, cap);
+            -1
+        }
+    }
 }
 
 /// Plays a project sound at (x, y, z), panned and faded for the listener (`cw_set_listener`). Returns an id for
@@ -452,13 +494,8 @@ pub unsafe extern "C" fn cw_play_sound(sys: *mut CwSystem, name: *const u8, len:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cw_play_sound_at(sys: *mut CwSystem, name: *const u8, len: i32, x: f32, y: f32, z: f32) -> i32 {
     let s = unsafe { self::sys(sys) };
-    match s.ctl.play_sound_at(unsafe { text(name, len) }, [x, y, z]) {
-        Ok(id) => id as i32 & i32::MAX,
-        Err(e) => {
-            s.error = e.to_string();
-            -1
-        }
-    }
+    let r = s.ctl.play_sound_at(unsafe { text(name, len) }, [x, y, z]);
+    sound_id(s, r)
 }
 
 /// Moves a sound from `cw_play_sound_at` (by the id it returned); nothing happens once it has ended.

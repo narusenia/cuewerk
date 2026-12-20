@@ -41,6 +41,25 @@ fn cue_groups(c: &Cue) -> Vec<Group> {
     ]
 }
 
+/// Every name as `kind\tscope\tname` lines, for editor pickers: `cue` and `ambience` (scope empty), the project's
+/// `bus`, `param` and `sound` (scope empty), and each cue's groups (`state`, `section`, ...) with the cue as scope.
+pub fn listing(p: &Project) -> String {
+    let mut out = String::new();
+    let mut line = |kind: &str, scope: &str, name: &str| out.push_str(&format!("{kind}\t{scope}\t{name}\n"));
+    for c in &p.cues {
+        line(if c.ambience { "ambience" } else { "cue" }, "", &c.name);
+    }
+    for (kind, names) in project_groups(p) {
+        names.iter().for_each(|n| line(kind, "", n));
+    }
+    for c in &p.cues {
+        for (kind, names) in cue_groups(c) {
+            names.iter().for_each(|n| line(kind, &c.name, n));
+        }
+    }
+    out
+}
+
 /// Words of a name: runs of letters and digits (any script).
 fn words(name: &str) -> Vec<String> {
     name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
@@ -171,6 +190,15 @@ ambience "field" { bed "air" "a.wav"; state "quiet" play="air" }
         assert!(cs.contains("public static class Bus\n    {\n        public const string Music = \"Music\";"), "{cs}");
         assert!(cs.contains("public static class BattleTheme\n    {\n        public const string Name = \"battle theme\";"), "{cs}");
         assert!(cs.contains("public static class State\n        {\n            public const string Calm = \"calm\";"), "{cs}");
+    }
+
+    #[test]
+    fn lists_names_for_pickers() {
+        let p = crate::data::parse(SRC, std::path::Path::new("m.kdl")).unwrap();
+        let l = listing(&p);
+        for want in ["cue\t\tbattle theme\n", "ambience\t\tfield\n", "sound\t\thit-1\n", "state\tbattle theme\tcalm\n", "layer\tfield\tair\n"] {
+            assert!(l.contains(want), "{want:?} in {l}");
+        }
     }
 
     #[test]

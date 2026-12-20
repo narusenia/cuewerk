@@ -26,6 +26,7 @@ bus "SFX" { highpass; lowshelf gain=3; peak gain=-4; highshelf; delay; distortio
 bus "Master" { limiter }
 param "far" { lowpass "Music" 0 20000 1 300; effect "SFX" "delay" "time" 0 100 1 300; effect "SFX" "flanger" "depth" 0 1 1 5; effect "SFX" "peak" "gain" 0 0 1 6 }
 sound "click" "hit.wav" bus="Room"
+sound "hum" "hit.wav" loop=#true far=10
 cue "a" bpm=120 bus="Music" {
     section "intro" next="loop" { part "all" "intro.wav" }
     section "loop" next="loop" { part "drums" "loop.wav"; part "bass" "bass.wav"; marker "m" bar=2 }
@@ -65,6 +66,8 @@ ambience "field" seed=1 state="day" {
     ctl.duck(id, 6.0, 1.0, 1.0, Timing::Bar).unwrap();
     ctl.at_bar(id, 6, 1).unwrap();
     ctl.play_sound("click").unwrap();
+    let hum = ctl.play_sound_at("hum", [3.0, 0.0, 0.0]).unwrap();
+    ctl.move_sound(hum, [5.0, 0.0, 0.0]).unwrap();
     ctl.set_project_param("far", 0.5).unwrap();
     ctl.set_bus_volume("SFX", -3.0).unwrap();
     ctl.go(id, "loop", Some(Timing::Bar), 1.0).unwrap();
@@ -76,6 +79,9 @@ ambience "field" seed=1 state="day" {
     let again = engine::load_project(&lib, &d.join("a.kdl")).unwrap();
     ctl.reload(&again).unwrap();
     step(&mut eng, &mut ctl, 30);
+    // The looping sound went on across the reload; stop it with a fade.
+    ctl.stop_sound(hum, 0.05).unwrap();
+    step(&mut eng, &mut ctl, 10);
     let _ = ctl.stop(id); // the outro may already have ended the cue
     step(&mut eng, &mut ctl, 2);
 }

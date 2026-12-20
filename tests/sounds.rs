@@ -82,3 +82,49 @@ fn gain_and_pitch_are_drawn_per_play() {
     let heard = out.iter().step_by(2).filter(|v| **v != 0.0).count();
     assert!((49..=50).contains(&heard), "{heard} frames");
 }
+
+/// A project with a looping sound "hum" (a 100-frame DC level of 0.5) and a one-shot "tick", and its engine.
+fn looping(dir: &std::path::Path, extra: &str) -> (engine::Engine, engine::Controller) {
+    offline::write_wav(&dir.join("a.wav"), RATE, &vec![0.5; 100 * 2]).unwrap();
+    std::fs::write(dir.join("p.kdl"), format!("cuewerk 1\nsound \"hum\" \"a.wav\" loop=#true\nsound \"tick\" \"a.wav\"\n{extra}")).unwrap();
+    let lib = Library::new(RATE);
+    let pr = engine::load_project(&lib, &dir.join("p.kdl")).unwrap();
+    let (eng, mut ctl) = engine::new(RATE);
+    ctl.set_project(&pr).unwrap();
+    (eng, ctl)
+}
+
+#[test]
+fn looping_sounds_play_until_stopped_and_report_their_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut eng, mut ctl) = looping(dir.path(), "");
+    let hum = ctl.play_sound("hum").unwrap();
+    let tick = ctl.play_sound("tick").unwrap();
+    let mut out = vec![0.0; 1000 * 2];
+    eng.render(&mut out);
+    // Both for 100 frames, then the loop alone, with no gap at its seams.
+    assert!(out[..200].iter().all(|v| *v == 1.0) && out[200..].iter().all(|v| *v == 0.5));
+    let ended: Vec<_> = ctl.poll().into_iter().map(|e| (e.player, e.kind)).collect();
+    assert_eq!(ended, vec![(0, engine::EventKind::SoundEnded(tick))]);
+    // A 10 ms (80 frame) fade-out, then silence and its end.
+    ctl.stop_sound(hum, 0.01).unwrap();
+    eng.render(&mut out);
+    assert!(out[0] > 0.49 && out[2 * 40] < 0.26 && out[2 * 40] > 0.24, "{} {}", out[0], out[80]);
+    assert!(out[2 * 80..].iter().all(|v| *v == 0.0));
+    assert_eq!(ctl.poll().into_iter().map(|e| e.kind).collect::<Vec<_>>(), vec![engine::EventKind::SoundEnded(hum)]);
+}
+
+#[test]
+fn playing_sounds_go_on_across_a_project_switch_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut eng, mut ctl) = looping(dir.path(), "");
+    ctl.play_sound("hum").unwrap();
+    let mut out = vec![0.0; 300 * 2];
+    eng.render(&mut out);
+    // The new project lists the sounds the other way round and makes "hum" quieter.
+    std::fs::write(dir.path().join("q.kdl"), "cuewerk 1\nsound \"tick\" \"a.wav\"\nsound \"hum\" \"a.wav\" loop=#true gain=-6.0206\n").unwrap();
+    let pr = engine::load_project(&Library::new(RATE), &dir.path().join("q.kdl")).unwrap();
+    ctl.reload(&pr).unwrap();
+    eng.render(&mut out);
+    assert!((out[100] - 0.25).abs() < 1e-4, "{}", out[100]);
+}
