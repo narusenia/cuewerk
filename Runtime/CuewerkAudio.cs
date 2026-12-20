@@ -1,5 +1,6 @@
 // Unity binding (REQ-BIND-003, ADR-0012): cuewerk renders into this AudioSource from OnAudioFilterRead.
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -85,7 +86,9 @@ namespace Cuewerk
 
         CwSystem* sys;
         CwEngine* engine;
-        readonly object gate = new object();
+        // The audio thread and OnDestroy meet here without a lock: 0 idle, 1 rendering, 2 closed.
+        const int Idle = 0, Rendering = 1, Closed = 2;
+        int renderState;
         readonly CwEvent[] polled = new CwEvent[512];
         readonly List<CwEvent> pending = new List<CwEvent>();
         readonly byte[] nameBuf = new byte[256];
@@ -134,11 +137,11 @@ namespace Cuewerk
         // Audio thread: no allocation here.
         void OnAudioFilterRead(float[] data, int channels)
         {
-            lock (gate)
-            {
-                if (engine == null) return;
+            // Never waits: when the component is closing, it renders nothing.
+            if (Interlocked.CompareExchange(ref renderState, Rendering, Idle) != Idle) return;
+            if (engine != null)
                 fixed (float* p = data) NativeMethods.cw_render(engine, p, data.Length / channels, channels);
-            }
+            Volatile.Write(ref renderState, Idle);
         }
 
         void Update()
@@ -172,11 +175,10 @@ namespace Cuewerk
 
         void OnDestroy()
         {
-            lock (gate)
-            {
-                if (engine != null) NativeMethods.cw_free_engine(engine);
-                engine = null;
-            }
+            // Waits at most one audio callback, on the main thread.
+            while (Interlocked.CompareExchange(ref renderState, Closed, Idle) == Rendering) Thread.Yield();
+            if (engine != null) NativeMethods.cw_free_engine(engine);
+            engine = null;
             if (sys != null) NativeMethods.cw_free(sys);
             sys = null;
             if (instance == this) instance = null;
