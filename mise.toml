@@ -15,6 +15,10 @@ description = "Build the Godot extension and run the headless binding check in g
 # The first import of a fresh checkout crashes on exit with gdext 0.5.6 on Godot 4.8 (any registered class); the retry passes.
 run = ["cargo build -p cuewerk-godot", "godot --headless --path godot/demo --import || godot --headless --path godot/demo --import", "godot --headless --path godot/demo -s res://test.gd", "godot --headless --path godot/demo -s res://scene_test.gd", "CUEWERK_DEVICE=1 godot --headless --path godot/demo -s res://test.gd"]
 
+[tasks.icons]
+description = "Export the editor icons in art/icons to godot/icons (SVG) and unity/Editor/Icons (PNG)"
+run = "godot --headless --path godot/demo -s ../../art/icons/export.gd"
+
 [tasks.unity-plugin]
 description = "Build the native library for the Unity package (macOS) into unity/Plugins/macOS"
 run = ["cargo build --release -p cuewerk-ffi", "mkdir -p unity/Plugins/macOS", "cp target/release/libcuewerk_ffi.dylib unity/Plugins/macOS/"]
