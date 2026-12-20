@@ -5,6 +5,7 @@
 //! (ADR-0002, ADR-0003).
 //! Events become signals when they are heard, carrying the heard time they happened at.
 
+mod gizmos;
 mod scene;
 
 use std::cell::RefCell;

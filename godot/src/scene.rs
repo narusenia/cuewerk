@@ -453,7 +453,15 @@ pub struct CuewerkZone3D {
     exit_state: GString,
     inside: bool,
     value: f32,
+    drawn: (f32, f32),
     base: Base<Node3D>,
+}
+
+impl CuewerkZone3D {
+    /// (radius, blend), for the editor's gizmo.
+    pub fn extent(&self) -> (f32, f32) {
+        (self.radius, self.blend)
+    }
 }
 
 #[godot_api]
@@ -468,11 +476,17 @@ impl INode3D for CuewerkZone3D {
             exit_state: GString::new(),
             inside: false,
             value: -1.0,
+            drawn: (5.0, 5.0),
             base,
         }
     }
     fn process(&mut self, _delta: f64) {
         if in_editor() {
+            // The 3D view draws the radius: redraw when it is edited.
+            if (self.radius, self.blend) != self.drawn {
+                self.drawn = (self.radius, self.blend);
+                self.base_mut().update_gizmos();
+            }
             return;
         }
         let Some(cue) = self.cue() else { return };

@@ -9,6 +9,8 @@ Nodes (Godot) and components (Unity) that play audio from the scene, so most gam
 | `CuewerkListener3D` | `CuewerkListener` | Hears positioned sounds; put it on the camera or the player. |
 | `CuewerkZone3D` | `CuewerkZone` | Drives a `CuewerkCue` by how close the listener is. |
 
+In the editor, speakers, listeners and zones show their icon in the 3D view (Unity: the Scene view), and a selected zone shows its radius and blend distance as spheres.
+
 ## The engine instance
 
 Scene objects use the first `Cuewerk` node or `CuewerkAudio` component in the scene. When there is none, one is made and loads the project named here:
