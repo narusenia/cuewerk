@@ -254,6 +254,8 @@ pub struct Cue {
     pub sections: Vec<Section>,
     /// Part names across all sections; `PartFile::part` indexes this.
     pub parts: Vec<String>,
+    /// (part, role) pairs from `role=` on parts (REQ-MUSIC-008); `@role` names every part with that role.
+    pub part_roles: Vec<(usize, String)>,
     pub states: Vec<State>,
     pub params: Vec<Param>,
     pub stingers: Vec<Stinger>,
@@ -311,6 +313,8 @@ pub struct Section {
     pub exit: Timing,
     pub files: Vec<PartFile>,
     pub markers: Vec<Marker>,
+    /// `role=`: `@role` names this section (one section per role in a cue).
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -393,8 +397,20 @@ pub struct Stinger {
 }
 
 impl Cue {
+    /// A section by name, or by role as `@role`.
     pub fn section(&self, name: &str) -> Option<usize> {
-        self.sections.iter().position(|s| s.name == name)
+        match name.strip_prefix('@') {
+            Some(role) => self.sections.iter().position(|s| s.role.as_deref() == Some(role)),
+            None => self.sections.iter().position(|s| s.name == name),
+        }
+    }
+    /// The parts a name stands for: one part by name, or every part with a role as `@role` (maybe none).
+    /// `None` for an unknown part name.
+    pub fn parts_named(&self, name: &str) -> Option<Vec<usize>> {
+        match name.strip_prefix('@') {
+            Some(role) => Some(self.part_roles.iter().filter(|(_, r)| r == role).map(|(p, _)| *p).collect()),
+            None => self.part(name).map(|p| vec![p]),
+        }
     }
     pub fn part(&self, name: &str) -> Option<usize> {
         self.parts.iter().position(|p| p == name)
@@ -489,9 +505,24 @@ impl Parser<'_> {
             self.bus(&mut pr, i, n)?;
         }
         self.check_bus_cycles(&pr, &bus_nodes)?;
+        // Templates (REQ-MUSIC-008) are read into each cue that uses them; check their shape and chains here.
+        let templates: Vec<&KdlNode> = nodes.iter().filter(|n| n.name().value() == "template").collect();
+        for (i, t) in templates.iter().enumerate() {
+            self.allow(t, &["use", "bus", "meter"])?;
+            let name = self.arg_str(t, 0)?;
+            if templates[..i].iter().any(|o| o.entry(0).and_then(|e| e.value().as_string()) == Some(name)) {
+                return self.err(t, format!("template \"{name}\" is defined twice"));
+            }
+            for c in t.children().map_or(&[][..], |d| d.nodes()) {
+                if !matches!(c.name().value(), "state" | "param" | "stinger") {
+                    return self.err(c, format!("unknown node `{}` in a template (expected state, param or stinger)", c.name().value()));
+                }
+            }
+            self.template_chain(&templates, t)?;
+        }
         for n in nodes {
             match n.name().value() {
-                "bus" => {}
+                "bus" | "template" => {}
                 "param" => {
                     self.allow(n, &["default"])?;
                     let name = self.arg_str(n, 0)?.to_string();
@@ -586,13 +617,13 @@ impl Parser<'_> {
                     pr.sounds.push(Sound { name, files, order, vary_gain_db, pitch, seed, bus, gain_db: self.gain(n)?, near, far, looped });
                 }
                 "cue" | "ambience" => {
-                    let cue = if n.name().value() == "cue" { self.cue(n, &pr)? } else { self.ambience(n, &pr)? };
+                    let cue = if n.name().value() == "cue" { self.cue(n, &pr, &templates)? } else { self.ambience(n, &pr)? };
                     if pr.cue(&cue.name).is_some() {
                         return self.err(n, format!("cue \"{}\" is defined twice", cue.name));
                     }
                     pr.cues.push(cue);
                 }
-                other => return self.err(n, format!("unknown node `{other}` (expected cue, ambience, bus, param or sound)")),
+                other => return self.err(n, format!("unknown node `{other}` (expected cue, ambience, template, bus, param or sound)")),
             }
         }
         Ok(pr)
@@ -727,7 +758,27 @@ impl Parser<'_> {
         }
     }
 
-    fn cue(&self, n: &KdlNode, pr: &Project) -> R<Cue> {
+    /// The templates `n` (a cue or template) uses through `use=`, farthest first; an error on an unknown name or a
+    /// cycle.
+    fn template_chain<'n>(&self, templates: &[&'n KdlNode], n: &'n KdlNode) -> R<Vec<&'n KdlNode>> {
+        let mut chain: Vec<&KdlNode> = vec![];
+        let mut at = n;
+        while let Some(v) = at.get("use") {
+            let Some(name) = v.as_string() else { return self.err(at, "use= names a template") };
+            let Some(&t) = templates.iter().find(|t| t.entry(0).and_then(|e| e.value().as_string()) == Some(name)) else {
+                return self.err(at, format!("unknown template \"{name}\""));
+            };
+            if std::ptr::eq(t, n) || chain.iter().any(|c| std::ptr::eq(*c, t)) {
+                return self.err(at, format!("template \"{name}\" uses itself"));
+            }
+            chain.push(t);
+            at = t;
+        }
+        chain.reverse();
+        Ok(chain)
+    }
+
+    fn cue(&self, n: &KdlNode, pr: &Project, templates: &[&KdlNode]) -> R<Cue> {
         let mut cue = Cue {
             name: self.arg_str(n, 0)?.to_string(),
             bus: pr.master(),
@@ -736,6 +787,7 @@ impl Parser<'_> {
             meta: vec![],
             sections: vec![],
             parts: vec![],
+            part_roles: vec![],
             states: vec![],
             params: vec![],
             stingers: vec![],
@@ -745,9 +797,20 @@ impl Parser<'_> {
             beds: vec![],
             start_state: None,
         };
+        let chain = self.template_chain(templates, n)?;
+        // A template's bus= and meter= first; the nearer template, then the cue itself, override them.
+        for t in &chain {
+            if let Some(v) = t.get("bus") {
+                cue.bus = self.bus_ref(pr, t, v)?;
+            }
+            if let Some(v) = t.get("meter") {
+                cue.meter = self.num(t, v, "meter")? as u32;
+            }
+        }
         for e in n.entries().iter().filter(|e| e.name().is_some()) {
             let key = e.name().unwrap().value();
             match key {
+                "use" => {}
                 "seed" => cue.seed = Some(self.num(n, e.value(), key)? as u64),
                 "bpm" => cue.bpm = self.num(n, e.value(), key)?,
                 "meter" => cue.meter = self.num(n, e.value(), key)? as u32,
@@ -765,27 +828,51 @@ impl Parser<'_> {
         // Sections first, so `next` and `section=` can name any section regardless of order.
         let mut nexts = vec![];
         for c in children.iter().filter(|c| c.name().value() == "section") {
-            self.allow(c, &["next", "exit"])?;
+            self.allow(c, &["next", "exit", "role"])?;
             let name = self.arg_str(c, 0)?.to_string();
+            if name.starts_with('@') {
+                return self.err(c, "names starting with @ are roles");
+            }
             if cue.section(&name).is_some() {
                 return self.err(c, format!("section \"{name}\" is defined twice"));
             }
+            let role = match c.get("role") {
+                None => None,
+                Some(v) => {
+                    let r = v.as_string().filter(|r| !r.is_empty() && !r.contains(',')).ok_or_else(|| self.err::<()>(c, "a section has one role=").unwrap_err())?;
+                    if cue.sections.iter().any(|s| s.role.as_deref() == Some(r)) {
+                        return self.err(c, format!("two sections have role \"{r}\""));
+                    }
+                    Some(r.to_string())
+                }
+            };
             let exit = match c.get("exit") {
                 Some(v) => self.timing(c, v)?,
                 None => Timing::End,
             };
-            let mut s = Section { name, next: None, exit, files: vec![], markers: vec![] };
+            let mut s = Section { name, next: None, exit, files: vec![], markers: vec![], role };
             for p in c.children().map_or(&[][..], |d| d.nodes()) {
                 match p.name().value() {
                     "part" => {
-                        self.allow(p, &["gain"])?;
+                        self.allow(p, &["gain", "role"])?;
                         let part = self.arg_str(p, 0)?;
+                        if part.starts_with('@') {
+                            return self.err(p, "names starting with @ are roles");
+                        }
                         let idx = cue.part(part).unwrap_or_else(|| {
                             cue.parts.push(part.to_string());
                             cue.parts.len() - 1
                         });
                         if s.files.iter().any(|f| f.part == idx) {
                             return self.err(p, format!("part \"{part}\" appears twice in this section"));
+                        }
+                        if let Some(v) = p.get("role") {
+                            let Some(roles) = v.as_string() else { return self.err(p, "role= is a string like \"rhythm,loud\"") };
+                            for r in roles.split(',').map(str::trim).filter(|r| !r.is_empty()) {
+                                if !cue.part_roles.iter().any(|(i, x)| *i == idx && x == r) {
+                                    cue.part_roles.push((idx, r.to_string()));
+                                }
+                            }
                         }
                         s.files.push(PartFile { part: idx, file: self.dir.join(self.arg_str(p, 1)?), gain_db: self.gain(p)? });
                     }
@@ -814,62 +901,92 @@ impl Parser<'_> {
                 cue.sections[i].next = Some(self.section_ref(&cue, c, v)?);
             }
         }
-        for c in children {
-            match c.name().value() {
-                "section" => {}
-                "state" => {
-                    self.allow(c, &["parts", "section", "at", "fade"])?;
+        // Definitions from the farthest template to the cue itself: a nearer one replaces one of the same name.
+        let mut sources: Vec<(&[KdlNode], bool)> = chain.iter().map(|t| (t.children().map_or(&[][..], |d| d.nodes()), true)).collect();
+        sources.push((children, false));
+        for (nodes, from_template) in sources {
+            let mut seen: Vec<(&str, String)> = vec![];
+            for c in nodes {
+                let kind = c.name().value();
+                if matches!(kind, "state" | "param" | "stinger") {
                     let name = self.arg_str(c, 0)?.to_string();
-                    if cue.state(&name).is_some() {
-                        return self.err(c, format!("state \"{name}\" is defined twice"));
+                    if seen.iter().any(|(k, n)| *k == kind && *n == name) {
+                        return self.err(c, format!("{kind} \"{name}\" is defined twice"));
                     }
-                    let parts = match c.get("parts") {
-                        Some(v) => Some(self.part_list(&cue, c, v)?),
-                        None => None,
-                    };
-                    let section = match c.get("section") {
-                        Some(v) => Some(self.section_ref(&cue, c, v)?),
-                        None => None,
-                    };
-                    let at = match c.get("at") {
-                        Some(v) => Some(self.timing(c, v)?),
-                        None => None,
-                    };
-                    let fade_beats = match c.get("fade") {
-                        Some(v) => self.num(c, v, "fade")?,
-                        None => 0.0,
-                    };
-                    cue.states.push(State { name, parts, section, at, fade_beats });
+                    seen.push((kind, name));
                 }
-                "param" => {
-                    let p = self.param(&cue, c)?;
-                    cue.params.push(p);
-                }
-                "scatter" => self.scatter(&mut cue, c)?,
-                "stinger" => {
-                    self.allow(c, &["gain", "bus"])?;
-                    let name = self.arg_str(c, 0)?.to_string();
-                    if cue.stinger(&name).is_some() {
-                        return self.err(c, format!("stinger \"{name}\" is defined twice"));
+                let r = self.definition(&mut cue, c, pr);
+                // A template's line is shared by many cues: say which cue it failed in.
+                r.map_err(|mut e| {
+                    if from_template {
+                        e.message = format!("{} (in cue \"{}\")", e.message, cue.name);
                     }
-                    let bus = match c.get("bus") {
-                        Some(v) => Some(self.bus_ref(pr, c, v)?),
-                        None => None,
-                    };
-                    cue.stingers.push(Stinger { name, file: self.dir.join(self.arg_str(c, 1)?), gain_db: self.gain(c)?, bus });
-                }
-                other => return self.err(c, format!("unknown node `{other}` in a cue")),
+                    e
+                })?;
             }
         }
         Ok(cue)
     }
 
+    /// One child of a cue or template, other than a section: a state, param, scatter or stinger. A state, param or
+    /// stinger replaces one of the same name (from a template).
+    fn definition(&self, cue: &mut Cue, c: &KdlNode, pr: &Project) -> R<()> {
+        match c.name().value() {
+            "section" => {}
+            "state" => {
+                self.allow(c, &["parts", "section", "at", "fade"])?;
+                let name = self.arg_str(c, 0)?.to_string();
+                let parts = match c.get("parts") {
+                    Some(v) => Some(self.part_list(cue, c, v)?),
+                    None => None,
+                };
+                let section = match c.get("section") {
+                    Some(v) => Some(self.section_ref(cue, c, v)?),
+                    None => None,
+                };
+                let at = match c.get("at") {
+                    Some(v) => Some(self.timing(c, v)?),
+                    None => None,
+                };
+                let fade_beats = match c.get("fade") {
+                    Some(v) => self.num(c, v, "fade")?,
+                    None => 0.0,
+                };
+                let st = State { name, parts, section, at, fade_beats };
+                match cue.state(&st.name) {
+                    Some(i) => cue.states[i] = st,
+                    None => cue.states.push(st),
+                }
+            }
+            "param" => {
+                let p = self.param(cue, c)?;
+                match cue.param(&p.name) {
+                    Some(i) => cue.params[i] = p,
+                    None => cue.params.push(p),
+                }
+            }
+            "scatter" => self.scatter(cue, c)?,
+            "stinger" => {
+                self.allow(c, &["gain", "bus"])?;
+                let name = self.arg_str(c, 0)?.to_string();
+                let bus = match c.get("bus") {
+                    Some(v) => Some(self.bus_ref(pr, c, v)?),
+                    None => None,
+                };
+                let st = Stinger { name, file: self.dir.join(self.arg_str(c, 1)?), gain_db: self.gain(c)?, bus };
+                match cue.stinger(&st.name) {
+                    Some(i) => cue.stingers[i] = st,
+                    None => cue.stingers.push(st),
+                }
+            }
+            other => return self.err(c, format!("unknown node `{other}` in a cue")),
+        }
+        Ok(())
+    }
+
     fn param(&self, cue: &Cue, c: &KdlNode) -> R<Param> {
         self.allow(c, &["default"])?;
         let name = self.arg_str(c, 0)?.to_string();
-        if cue.param(&name).is_some() {
-            return self.err(c, format!("param \"{name}\" is defined twice"));
-        }
         let default = match c.get("default") {
             Some(v) => self.num(c, v, "default")? as f32,
             None => 0.0,
@@ -877,18 +994,17 @@ impl Parser<'_> {
         let mut targets = vec![];
         for t in c.children().map_or(&[][..], |d| d.nodes()) {
             self.allow(t, &[])?;
-            let (target, skip) = match t.name().value() {
+            match t.name().value() {
                 "volume" => {
                     let part = self.arg_str(t, 0)?;
-                    match cue.part(part) {
-                        Some(i) => (Target::Volume(i), 1),
-                        None => return self.err(t, format!("unknown part \"{part}\"")),
-                    }
+                    let Some(parts) = cue.parts_named(part) else { return self.err(t, format!("unknown part \"{part}\"")) };
+                    let curve = self.curve(t, 1)?;
+                    // `@role`: every part with the role, maybe none.
+                    targets.extend(parts.into_iter().map(|i| ParamTarget { target: Target::Volume(i), curve: curve.clone() }));
                 }
-                "lowpass" => (Target::Lowpass, 0),
+                "lowpass" => targets.push(ParamTarget { target: Target::Lowpass, curve: self.curve(t, 0)? }),
                 other => return self.err(t, format!("unknown param target `{other}` (expected `volume` or `lowpass`)")),
-            };
-            targets.push(ParamTarget { target, curve: self.curve(t, skip)? });
+            }
         }
         Ok(Param { name, default, targets })
     }
@@ -964,8 +1080,9 @@ impl Parser<'_> {
             bpm: 60.0,
             meter: 1,
             meta: vec![],
-            sections: vec![Section { name: "_".into(), next: Some(0), exit: Timing::Now, files: vec![], markers: vec![] }],
+            sections: vec![Section { name: "_".into(), next: Some(0), exit: Timing::Now, files: vec![], markers: vec![], role: None }],
             parts: vec![],
+            part_roles: vec![],
             states: vec![],
             params: vec![],
             stingers: vec![],
@@ -1015,6 +1132,9 @@ impl Parser<'_> {
                 }
                 "param" => {
                     let p = self.param(&cue, c)?;
+                    if cue.param(&p.name).is_some() {
+                        return self.err(c, format!("param \"{}\" is defined twice", p.name));
+                    }
                     cue.params.push(p);
                 }
                 _ => {}
@@ -1069,18 +1189,23 @@ impl Parser<'_> {
 
     fn section_ref(&self, cue: &Cue, n: &KdlNode, v: &KdlValue) -> R<usize> {
         let name = v.as_string().unwrap_or_default();
-        match cue.section(name) {
-            Some(i) => Ok(i),
-            None => self.err(n, format!("unknown section \"{name}\"")),
+        match (cue.section(name), name.strip_prefix('@')) {
+            (Some(i), _) => Ok(i),
+            (None, Some(role)) => self.err(n, format!("no section has role \"{role}\"")),
+            (None, None) => self.err(n, format!("unknown section \"{name}\"")),
         }
     }
 
     fn part_list(&self, cue: &Cue, n: &KdlNode, v: &KdlValue) -> R<Vec<usize>> {
         let Some(s) = v.as_string() else { return self.err(n, "parts must be a string like \"drums,bass\"") };
-        s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(|p| match cue.part(p) {
-            Some(i) => Ok(i),
-            None => self.err(n, format!("unknown part \"{p}\"")),
-        }).collect()
+        let mut out = vec![];
+        for p in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            match cue.parts_named(p) {
+                Some(ps) => out.extend(ps.into_iter().filter(|i| !out.contains(i)).collect::<Vec<_>>()),
+                None => return self.err(n, format!("unknown part \"{p}\"")),
+            }
+        }
+        Ok(out)
     }
 
     /// Reads `x y x y ...` arguments after the first `skip` ones.

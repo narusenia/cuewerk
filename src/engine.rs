@@ -916,10 +916,15 @@ impl Controller {
         self.send(Command::Go { id, section: s, at, fade_beats: 0.0, after_bar: Some(earliest_bar) })
     }
 
-    /// Fades a part on or off over `fade_beats`, starting at `at`.
+    /// Fades a part on or off over `fade_beats`, starting at `at`. `@role` fades every part with that role (none is
+    /// fine: the cue may not have one).
     pub fn set_part(&mut self, id: PlayerId, part: &str, on: bool, fade_beats: f64, at: Timing) -> Result<(), Error> {
-        let p = self.lookup(id, "part", part, Cue::part)?;
-        self.send(Command::Part { id, part: p, on, fade_beats, at })
+        let c = self.cue(id)?;
+        let parts = c.def.parts_named(part).ok_or_else(|| Error::Unknown { kind: "part", name: part.into(), cue: c.def.name.clone() })?;
+        for p in parts {
+            self.send(Command::Part { id, part: p, on, fade_beats, at })?;
+        }
+        Ok(())
     }
 
     /// Sends `EventKind::Due(token)` at the head of `bar` (at once when it has passed).
