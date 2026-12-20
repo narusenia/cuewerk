@@ -41,11 +41,17 @@ jobs:
           lipo -create -output out/Plugins/macOS/libcuewerk_ffi.dylib target/{aarch64,x86_64}-apple-darwin/release/libcuewerk_ffi.dylib
           cp target/aarch64-apple-ios/release/libcuewerk_ffi.a out/Plugins/iOS/
       # The cuewerk command (render, play, pack), attached to releases.
-      - if: startsWith(github.ref, 'refs/tags/v') && matrix.name != 'linux-android'
+      # A universal binary, for Intel and Apple Silicon Macs.
+      - if: startsWith(github.ref, 'refs/tags/v') && matrix.name == 'apple'
+        run: |
+          cargo build --release --bin cuewerk --target aarch64-apple-darwin
+          cargo build --release --bin cuewerk --target x86_64-apple-darwin
+          mkdir -p cli && lipo -create -output cli/cuewerk target/{aarch64,x86_64}-apple-darwin/release/cuewerk
+      - if: startsWith(github.ref, 'refs/tags/v') && matrix.name == 'windows'
         shell: bash
         run: |
           cargo build --release --bin cuewerk
-          mkdir -p cli && cp target/release/cuewerk* cli/ && rm -f cli/*.d cli/*.pdb
+          mkdir -p cli && cp target/release/cuewerk.exe cli/
       - if: startsWith(github.ref, 'refs/tags/v') && matrix.name == 'linux-android'
         run: |
           cargo build --release --bin cuewerk
