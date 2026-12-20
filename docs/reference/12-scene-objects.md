@@ -11,6 +11,8 @@ Nodes (Godot) and components (Unity) that play audio from the scene, so most gam
 
 In the editor, speakers, listeners and zones show their icon in the 3D view (Unity: the Scene view), and a selected zone shows its radius and blend distance as spheres.
 
+To add one in Unity, use **GameObject > Cuewerk** (also in the Hierarchy's right-click menu), which makes a GameObject with the component under the selected object, or **Add Component > Cuewerk** on an existing one. In Godot, add the node from the Create New Node dialog.
+
 ## The engine instance
 
 Scene objects use the first `Cuewerk` node or `CuewerkAudio` component in the scene, or make one when there is none. The one they make is kept across scene changes.

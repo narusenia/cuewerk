@@ -16,6 +16,7 @@ namespace Cuewerk
     /// </summary>
     [Icon("Packages/com.cuewerk.cuewerk/Editor/Icons/CuewerkAudio.png")]
     [RequireComponent(typeof(AudioSource))]
+    [AddComponentMenu("Cuewerk/Cuewerk Audio")]
     public sealed unsafe class CuewerkAudio : MonoBehaviour
     {
         const uint Beat = 0, Bar = 1, Section = 2, Marker = 3, Scheduled = 4, Due = 5, Ended = 6, SoundEnded = 7;
