@@ -1,0 +1,6 @@
+{
+  "name": "Cuewerk.Editor",
+  "rootNamespace": "Cuewerk",
+  "references": ["Cuewerk.Runtime"],
+  "includePlatforms": ["Editor"]
+}
