@@ -692,7 +692,7 @@ impl Engine {
                 if p.ended {
                     let dead = self.players.swap_remove(i);
                     // shortcut: drops on the audio thread if the game stops polling for 64 ended players.
-                    let _ = self.trash.push(Trash::Player(dead));
+                    self.discard(Trash::Player(dead));
                 } else {
                     i += 1;
                 }
@@ -700,6 +700,15 @@ impl Engine {
             self.mixer.mix_voices(n, self.frame, &mut self.events);
             self.mixer.finish(chunk);
             self.frame += n as u64;
+        }
+    }
+
+    /// Hands `t` to the game thread to free. Freeing here would break the audio thread's rules, so when the game
+    /// has not polled for 64 of them it is leaked instead.
+    fn discard(&mut self, t: Trash) {
+        if let Err(rtrb::PushError::Full(t)) = self.trash.push(t) {
+            // shortcut: leaks while the game does not poll; a game that never polls also loses its events.
+            std::mem::forget(t);
         }
     }
 
@@ -729,7 +738,7 @@ impl Engine {
                     m.place(i);
                 }
                 let old = std::mem::replace(&mut self.mixer, m);
-                let _ = self.trash.push(Trash::Mixer(old));
+                self.discard(Trash::Mixer(old));
                 return;
             }
             Command::Sound { sound, id, at } => {
@@ -787,7 +796,7 @@ impl Engine {
                     std::mem::swap(old, &mut r.player);
                 }
                 // The old player (now in `r`) and the maps are freed on the game thread.
-                let _ = self.trash.push(Trash::Reload(r));
+                self.discard(Trash::Reload(r));
                 return;
             }
             _ => {}
