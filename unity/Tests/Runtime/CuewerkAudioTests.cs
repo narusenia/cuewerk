@@ -65,6 +65,13 @@ cue ""loop"" bpm=120 bus=""Music"" {
             yield return new WaitForSecondsRealtime(0.3f);
             float during = cw.Spectrum("Music", 8, 100, 1000).Max();
             yield return new WaitForSecondsRealtime(3.5f);
+            // Hot reload: a save with a new bus is picked up while the cue plays.
+            bool reloaded = false;
+            cw.OnReloaded += e => reloaded = e == null;
+            File.WriteAllText(kdl, Kdl + "bus \"Extra\"\n");
+            yield return new WaitForSecondsRealtime(1.0f);
+            Assert.IsTrue(reloaded);
+            Assert.IsTrue(cw.SetBusVolume("Extra", -3));
             UnityEngine.Object.Destroy(go);
 
             Debug.Log($"cuewerk ({mode}): clock error {Spread(reads)} over {reads.Count} frames");

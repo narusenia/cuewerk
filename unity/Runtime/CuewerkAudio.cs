@@ -26,6 +26,8 @@ namespace Cuewerk
         /// <summary>(player, token, heard time) from <see cref="AtBar"/>.</summary>
         public event Action<int, long, double> OnDue;
         public event Action<int> OnEnded;
+        /// <summary>The project was reloaded after a save (<see cref="hotReload"/>): null, or why the old content plays on.</summary>
+        public event Action<string> OnReloaded;
 
         public enum OutputMode { Auto, Engine, Device }
 
@@ -42,6 +44,11 @@ namespace Cuewerk
         /// Best offered to players as a setting.</summary>
         public bool exclusiveMode;
 
+        /// <summary>Reload the project when its KDL or a sound file is saved, keeping playing cues where they are.
+        /// Works only in development builds and the editor.</summary>
+        public bool hotReload = true;
+        bool debugBuild;
+
         CwSystem* sys;
         CwEngine* engine;
         readonly object gate = new object();
@@ -52,6 +59,7 @@ namespace Cuewerk
 
         void Awake()
         {
+            debugBuild = Debug.isDebugBuild;
             bool android = Application.platform == RuntimePlatform.Android;
             bool windows = Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor;
             if (output == OutputMode.Device || (output == OutputMode.Auto && (android || windows)))
@@ -91,6 +99,16 @@ namespace Cuewerk
                 AudioSettings.GetDSPBufferSize(out int length, out int buffers);
                 // shortcut: Unity reports no output latency; the DSP buffers are the part it controls. Refine per device in v0.4.
                 NativeMethods.cw_set_output_latency(sys, (double)length * buffers / rate);
+            }
+            if (hotReload && debugBuild)
+            {
+                int r = NativeMethods.cw_reload(sys);
+                if (r != 0)
+                {
+                    string error = r < 0 ? LastError() : null;
+                    if (error != null) Debug.LogWarning("cuewerk: reload failed, the old content plays on: " + error);
+                    OnReloaded?.Invoke(error);
+                }
             }
             int n;
             fixed (CwEvent* p = polled) n = NativeMethods.cw_poll(sys, p, polled.Length);
