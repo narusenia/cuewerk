@@ -1,6 +1,6 @@
 {
   "name": "com.cuewerk.cuewerk",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "displayName": "cuewerk",
   "description": "Interactive music middleware: sample-accurate sections, layers and stingers from KDL data, with its own buses and effects.",
   "unity": "6000.0",
