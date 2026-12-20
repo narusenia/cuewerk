@@ -93,7 +93,7 @@ cue ""loop"" bpm=120 bus=""Music"" {
             return $"rms {Math.Sqrt(r.Average(e => e * e)) * 1000:F2} ms, max {r.Max(e => Math.Abs(e)) * 1000:F2} ms";
         }
 
-        static void WriteWav(string path, float hz, float secs, float amp)
+        internal static void WriteWav(string path, float hz, float secs, float amp)
         {
             const int rate = 48000;
             int n = (int)(rate * secs);

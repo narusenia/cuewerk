@@ -7,14 +7,36 @@ using UnityEngine;
 namespace Cuewerk
 {
     /// <summary>
-    /// Plays cuewerk projects through this GameObject's AudioSource. Call <see cref="LoadProject"/>, then
-    /// <see cref="Play"/> cues and drive them by state, param or direct calls. Events fire from Update when they
-    /// are heard, with the heard time they happened at (on the <see cref="HeardTime"/> scale).
+    /// Plays cuewerk projects through this GameObject's AudioSource. Set <see cref="projectFile"/> (or call
+    /// <see cref="LoadProject"/>), then play cues with <see cref="PlayCue"/> or the scene components
+    /// (<see cref="CuewerkCue"/>, <see cref="CuewerkSpeaker"/>, <see cref="CuewerkListener"/>,
+    /// <see cref="CuewerkZone"/>), which find this one through <see cref="Instance"/>. Events fire from Update
+    /// when they are heard, with the heard time they happened at (on the <see cref="HeardTime"/> scale).
     /// </summary>
     [RequireComponent(typeof(AudioSource))]
     public sealed unsafe class CuewerkAudio : MonoBehaviour
     {
-        const uint Beat = 0, Bar = 1, Section = 2, Marker = 3, Scheduled = 4, Due = 5, Ended = 6;
+        const uint Beat = 0, Bar = 1, Section = 2, Marker = 3, Scheduled = 4, Due = 5, Ended = 6, SoundEnded = 7;
+
+        static CuewerkAudio instance;
+
+        /// <summary>The CuewerkAudio in use: the first one awake, or one found in the scene, or else a new one on
+        /// its own GameObject (which then has no project until <see cref="LoadProject"/>).</summary>
+        public static CuewerkAudio Instance
+        {
+            get
+            {
+                if (instance != null) return instance;
+                var found = FindFirstObjectByType<CuewerkAudio>();
+                if (found == null) found = new GameObject("Cuewerk", typeof(AudioSource), typeof(CuewerkAudio)).GetComponent<CuewerkAudio>();
+                found.Ensure();
+                return instance;
+            }
+        }
+
+        /// <summary>The instance if there is one, without finding or making one (for stopping while things are
+        /// destroyed).</summary>
+        public static CuewerkAudio Existing => instance;
 
         /// <summary>(player, beat counted from 0 at the cue start, heard time)</summary>
         public event Action<int, long, double> OnBeat;
@@ -28,6 +50,8 @@ namespace Cuewerk
         public event Action<int> OnEnded;
         /// <summary>The project was reloaded after a save (<see cref="hotReload"/>): null, or why the old content plays on.</summary>
         public event Action<string> OnReloaded;
+        /// <summary>A sound from <see cref="PlaySound"/> or <see cref="PlaySoundAt"/> ended or was stopped (its id).</summary>
+        public event Action<int> OnSoundEnded;
 
         public enum OutputMode { Auto, Engine, Device }
 
@@ -35,6 +59,10 @@ namespace Cuewerk
         /// default device. Auto: Device on Windows and Android, where Unity's own output was measured at about 85 ms
         /// with a clock off by up to 5 ms (Windows) or rendering in bursts (a Pixel 6); Engine elsewhere.</summary>
         public OutputMode output = OutputMode.Auto;
+
+        /// <summary>Project file (KDL or .cwp) to load at start: absolute, or relative to StreamingAssets. Empty to
+        /// call <see cref="LoadProject"/> yourself. The editor's name pickers read it too.</summary>
+        public string projectFile = "";
 
         /// <summary>Frames per device callback for device output; 0 picks 192 on Android and the OS default elsewhere.</summary>
         public int bufferFrames;
@@ -56,9 +84,18 @@ namespace Cuewerk
         readonly List<CwEvent> pending = new List<CwEvent>();
         readonly byte[] nameBuf = new byte[256];
         double rate;
+        readonly Dictionary<int, CuewerkPlayer> players = new Dictionary<int, CuewerkPlayer>();
 
-        void Awake()
+        /// <summary>Where the listener is (from <see cref="SetListener"/>).</summary>
+        public Vector3 ListenerPosition { get; private set; }
+
+        void Awake() => Ensure();
+
+        /// <summary>Starts the engine and its output once; loads <see cref="projectFile"/> if set.</summary>
+        void Ensure()
         {
+            if (sys != null) return;
+            if (instance == null) instance = this;
             debugBuild = Debug.isDebugBuild;
             bool android = Application.platform == RuntimePlatform.Android;
             bool windows = Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor;
@@ -75,11 +112,18 @@ namespace Cuewerk
                 engine = NativeMethods.cw_take_engine(sys);
             }
             rate = NativeMethods.cw_rate(sys);
-            if (engine == null) return;
-            var source = GetComponent<AudioSource>();
-            source.loop = true;
-            if (!source.isPlaying) source.Play();
+            if (engine != null)
+            {
+                var source = GetComponent<AudioSource>();
+                source.loop = true;
+                if (!source.isPlaying) source.Play();
+            }
+            if (!string.IsNullOrEmpty(projectFile)) LoadProject(ResolveProject(projectFile));
         }
+
+        /// <summary>A project path as <see cref="projectFile"/> takes it: absolute, or relative to StreamingAssets.</summary>
+        public static string ResolveProject(string path) =>
+            System.IO.Path.IsPathRooted(path) ? path : System.IO.Path.Combine(Application.streamingAssetsPath, path);
 
         // Audio thread: no allocation here.
         void OnAudioFilterRead(float[] data, int channels)
@@ -129,21 +173,31 @@ namespace Cuewerk
             }
             if (sys != null) NativeMethods.cw_free(sys);
             sys = null;
+            if (instance == this) instance = null;
         }
 
         void Emit(CwEvent e)
         {
             int p = (int)e.player;
             double t = e.frame / rate;
+            // Names first: `?.Invoke` skips its arguments when nobody listens, and the player object needs them too.
+            string name = e.kind == Marker ? MarkerName(e.player, (int)e.value, e.index)
+                : e.kind == Section || e.kind == Scheduled ? SectionName(e.player, e.index) : null;
             switch (e.kind)
             {
                 case Beat: OnBeat?.Invoke(p, e.value, t); break;
                 case Bar: OnBar?.Invoke(p, e.value, t); break;
-                case Section: OnSection?.Invoke(p, SectionName(e.player, e.index), t); break;
-                case Marker: OnMarker?.Invoke(p, MarkerName(e.player, (int)e.value, e.index), t); break;
-                case Scheduled: OnScheduled?.Invoke(p, SectionName(e.player, e.index), e.value); break;
+                case Section: OnSection?.Invoke(p, name, t); break;
+                case Marker: OnMarker?.Invoke(p, name, t); break;
+                case Scheduled: OnScheduled?.Invoke(p, name, e.value); break;
                 case Due: OnDue?.Invoke(p, e.value, t); break;
                 case Ended: OnEnded?.Invoke(p); break;
+                case SoundEnded: OnSoundEnded?.Invoke((int)e.value); return;
+            }
+            if (players.TryGetValue(p, out var player))
+            {
+                if (e.kind == Ended) players.Remove(p);
+                player.Deliver(e.kind, e.value, name, t);
             }
         }
 
@@ -181,6 +235,16 @@ namespace Cuewerk
             return false;
         }
 
+        /// <summary>The native system, started first if this component has not woken yet.</summary>
+        CwSystem* Sys
+        {
+            get
+            {
+                Ensure();
+                return sys;
+            }
+        }
+
         static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s ?? "");
 
         /// <summary>Sets the key for cwpacks encrypted with a key (32 bytes; null clears it). Call it before
@@ -188,7 +252,7 @@ namespace Cuewerk
         public void SetPackKey(byte[] key)
         {
             if (key != null && key.Length != 32) throw new System.ArgumentException("a pack key is 32 bytes", nameof(key));
-            fixed (byte* p = key) NativeMethods.cw_set_pack_key(sys, key == null ? null : p);
+            fixed (byte* p = key) NativeMethods.cw_set_pack_key(Sys, key == null ? null : p);
         }
 
         /// <summary>Loads a project file (KDL, or a .cwp from <c>cuewerk pack</c>) by absolute path and switches
@@ -196,7 +260,7 @@ namespace Cuewerk
         public bool LoadProject(string path)
         {
             var b = Utf8(path);
-            fixed (byte* p = b) return Check(NativeMethods.cw_load_project(sys, p, b.Length));
+            fixed (byte* p = b) return Check(NativeMethods.cw_load_project(Sys, p, b.Length));
         }
 
         /// <summary>Starts a cue from the loaded project. Returns its player id, or -1.</summary>
@@ -204,23 +268,23 @@ namespace Cuewerk
         {
             var b = Utf8(cue);
             long id;
-            fixed (byte* p = b) id = NativeMethods.cw_play(sys, p, b.Length);
+            fixed (byte* p = b) id = NativeMethods.cw_play(Sys, p, b.Length);
             if (id < 0) Debug.LogError("cuewerk: " + LastError());
             return (int)id;
         }
 
-        public bool Stop(int player) => Check(NativeMethods.cw_stop(sys, (uint)player));
+        public bool Stop(int player) => Check(NativeMethods.cw_stop(Sys, (uint)player));
 
         public bool SetState(int player, string state)
         {
             var b = Utf8(state);
-            fixed (byte* p = b) return Check(NativeMethods.cw_set_state(sys, (uint)player, p, b.Length));
+            fixed (byte* p = b) return Check(NativeMethods.cw_set_state(Sys, (uint)player, p, b.Length));
         }
 
         public bool SetParam(int player, string param, float value)
         {
             var b = Utf8(param);
-            fixed (byte* p = b) return Check(NativeMethods.cw_set_param(sys, (uint)player, p, b.Length, value));
+            fixed (byte* p = b) return Check(NativeMethods.cw_set_param(Sys, (uint)player, p, b.Length, value));
         }
 
         /// <summary>Moves to a section at <paramref name="timing"/>: "" (the section's exit), now, beat, bar, end or "every N".</summary>
@@ -228,7 +292,7 @@ namespace Cuewerk
         {
             byte[] s = Utf8(section), t = Utf8(timing);
             fixed (byte* sp = s) fixed (byte* tp = t)
-                return Check(NativeMethods.cw_go(sys, (uint)player, sp, s.Length, tp, t.Length, fadeBeats));
+                return Check(NativeMethods.cw_go(Sys, (uint)player, sp, s.Length, tp, t.Length, fadeBeats));
         }
 
         /// <summary>Moves to a section at the first allowed boundary at or after <paramref name="earliestBar"/>; the bar arrives in <see cref="OnScheduled"/>.</summary>
@@ -236,40 +300,59 @@ namespace Cuewerk
         {
             byte[] s = Utf8(section), t = Utf8(timing);
             fixed (byte* sp = s) fixed (byte* tp = t)
-                return Check(NativeMethods.cw_go_after(sys, (uint)player, sp, s.Length, earliestBar, tp, t.Length));
+                return Check(NativeMethods.cw_go_after(Sys, (uint)player, sp, s.Length, earliestBar, tp, t.Length));
         }
 
         public bool SetPart(int player, string part, bool on, double fadeBeats = 0, string timing = "")
         {
             byte[] s = Utf8(part), t = Utf8(timing);
             fixed (byte* sp = s) fixed (byte* tp = t)
-                return Check(NativeMethods.cw_set_part(sys, (uint)player, sp, s.Length, on, fadeBeats, tp, t.Length));
+                return Check(NativeMethods.cw_set_part(Sys, (uint)player, sp, s.Length, on, fadeBeats, tp, t.Length));
         }
 
         public bool Stinger(int player, string stinger, string timing = "")
         {
             byte[] s = Utf8(stinger), t = Utf8(timing);
             fixed (byte* sp = s) fixed (byte* tp = t)
-                return Check(NativeMethods.cw_stinger(sys, (uint)player, sp, s.Length, tp, t.Length));
+                return Check(NativeMethods.cw_stinger(Sys, (uint)player, sp, s.Length, tp, t.Length));
         }
 
         public bool Duck(int player, float db, double holdBeats, double releaseBeats, string timing = "")
         {
             var t = Utf8(timing);
-            fixed (byte* tp = t) return Check(NativeMethods.cw_duck(sys, (uint)player, db, holdBeats, releaseBeats, tp, t.Length));
+            fixed (byte* tp = t) return Check(NativeMethods.cw_duck(Sys, (uint)player, db, holdBeats, releaseBeats, tp, t.Length));
         }
 
         /// <summary>Fires <see cref="OnDue"/> with <paramref name="token"/> when the head of <paramref name="bar"/> is heard.</summary>
-        public bool AtBar(int player, long bar, long token) => Check(NativeMethods.cw_at_bar(sys, (uint)player, bar, (ulong)token));
+        public bool AtBar(int player, long bar, long token) => Check(NativeMethods.cw_at_bar(Sys, (uint)player, bar, (ulong)token));
 
         /// <summary>Jumps to <paramref name="secs"/> of song time along the default path (e.g. to skip the intro).</summary>
-        public bool Seek(int player, double secs) => Check(NativeMethods.cw_seek(sys, (uint)player, secs));
+        public bool Seek(int player, double secs) => Check(NativeMethods.cw_seek(Sys, (uint)player, secs));
 
-        public bool PlaySound(string sound)
+        /// <summary>Starts a cue or ambience and returns its player object (events and calls without ids), or
+        /// null.</summary>
+        public CuewerkPlayer PlayCue(string cue)
+        {
+            int id = Play(cue);
+            if (id < 0) return null;
+            var p = new CuewerkPlayer(this, id);
+            players[id] = p;
+            return p;
+        }
+
+        /// <summary>Plays a sound. Returns an id for <see cref="StopSound"/>, or -1.</summary>
+        public int PlaySound(string sound)
         {
             var b = Utf8(sound);
-            fixed (byte* p = b) return Check(NativeMethods.cw_play_sound(sys, p, b.Length));
+            int id;
+            fixed (byte* p = b) id = NativeMethods.cw_play_sound(Sys, p, b.Length);
+            if (id < 0) Check(id);
+            return id;
         }
+
+        /// <summary>Stops a sound from <see cref="PlaySound"/> or <see cref="PlaySoundAt"/>, fading out over
+        /// <paramref name="fadeSecs"/>; looping sounds play until stopped. <see cref="OnSoundEnded"/> follows.</summary>
+        public bool StopSound(int id, double fadeSecs = 0.05) => Check(NativeMethods.cw_stop_sound(Sys, id, fadeSecs));
 
         /// <summary>Plays a sound at a world position, panned and faded for the listener (see <see cref="SetListener"/>).
         /// Returns an id for <see cref="MoveSound"/>, or -1.</summary>
@@ -277,29 +360,32 @@ namespace Cuewerk
         {
             var b = Utf8(sound);
             int id;
-            fixed (byte* p = b) id = NativeMethods.cw_play_sound_at(sys, p, b.Length, position.x, position.y, position.z);
+            fixed (byte* p = b) id = NativeMethods.cw_play_sound_at(Sys, p, b.Length, position.x, position.y, position.z);
             if (id < 0) Check(id);
             return id;
         }
 
         /// <summary>Moves a sound from <see cref="PlaySoundAt"/>; nothing happens once it has ended.</summary>
         public bool MoveSound(int id, Vector3 position) =>
-            Check(NativeMethods.cw_move_sound(sys, id, position.x, position.y, position.z));
+            Check(NativeMethods.cw_move_sound(Sys, id, position.x, position.y, position.z));
 
         /// <summary>Where the listener is and which way is its right, e.g. <c>SetListener(cam.position, cam.right)</c>.</summary>
-        public void SetListener(Vector3 position, Vector3 right) =>
-            NativeMethods.cw_set_listener(sys, position.x, position.y, position.z, right.x, right.y, right.z);
+        public void SetListener(Vector3 position, Vector3 right)
+        {
+            ListenerPosition = position;
+            NativeMethods.cw_set_listener(Sys, position.x, position.y, position.z, right.x, right.y, right.z);
+        }
 
         public bool SetProjectParam(string param, float value)
         {
             var b = Utf8(param);
-            fixed (byte* p = b) return Check(NativeMethods.cw_set_project_param(sys, p, b.Length, value));
+            fixed (byte* p = b) return Check(NativeMethods.cw_set_project_param(Sys, p, b.Length, value));
         }
 
         public bool SetBusVolume(string bus, float db)
         {
             var b = Utf8(bus);
-            fixed (byte* p = b) return Check(NativeMethods.cw_set_bus_volume(sys, p, b.Length, db));
+            fixed (byte* p = b) return Check(NativeMethods.cw_set_bus_volume(Sys, p, b.Length, db));
         }
 
         /// <summary>Band levels (about 1.0 for a full-scale sine) of a bus with a spectrum effect.</summary>
@@ -308,7 +394,7 @@ namespace Cuewerk
             var b = Utf8(bus);
             var result = new float[Math.Max(count, 1)];
             fixed (byte* p = b) fixed (float* o = result)
-                if (!Check(NativeMethods.cw_spectrum(sys, p, b.Length, result.Length, lowHz, highHz, o))) return new float[0];
+                if (!Check(NativeMethods.cw_spectrum(Sys, p, b.Length, result.Length, lowHz, highHz, o))) return new float[0];
             return result;
         }
 
@@ -319,10 +405,27 @@ namespace Cuewerk
         public double HeardTime => sys == null ? 0 : NativeMethods.cw_heard_time(sys);
 
         /// <summary>Song seconds of a player as heard now; -1 before its first event.</summary>
-        public double SongTime(int player) => NativeMethods.cw_song_time(sys, (uint)player);
+        public double SongTime(int player) => NativeMethods.cw_song_time(Sys, (uint)player);
 
         /// <summary>The player's calibration offset in seconds; positive means notes come later.</summary>
-        public void SetOffset(double secs) => NativeMethods.cw_set_offset(sys, secs);
+        public void SetOffset(double secs) => NativeMethods.cw_set_offset(Sys, secs);
+
+        /// <summary>Every name in a KDL project as <c>kind\tscope\tname</c> lines (for editor pickers); null if
+        /// the file does not parse. Needs no instance.</summary>
+        public static string ProjectNames(string path)
+        {
+            var b = Utf8(path);
+            byte[] buf = new byte[1 << 16];
+            int n;
+            fixed (byte* p = b) fixed (byte* o = buf) n = NativeMethods.cw_project_names(p, b.Length, o, buf.Length);
+            if (n < 0) return null;
+            if (n > buf.Length)
+            {
+                buf = new byte[n];
+                fixed (byte* p = b) fixed (byte* o = buf) n = NativeMethods.cw_project_names(p, b.Length, o, buf.Length);
+            }
+            return Encoding.UTF8.GetString(buf, 0, n);
+        }
 
         /// <summary>Offset that cancels the median tap error against a click (taps in beats).</summary>
         public static double CalibrationOffset(double[] taps, double clickBpm)

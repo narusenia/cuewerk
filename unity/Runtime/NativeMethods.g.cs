@@ -218,13 +218,34 @@ namespace Cuewerk
         internal static extern int cw_stop(CwSystem* sys, uint player);
 
         /// <summary>
-        ///  Plays a project sound effect on its bus, now.
+        ///  Plays a project sound effect on its bus, now. Returns an id for `cw_stop_sound`, or -1.
         ///
         ///  # Safety
         ///  `sys` from `cw_new`; `name` points to `len` bytes.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "cw_play_sound", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int cw_play_sound(CwSystem* sys, byte* name, int len);
+
+        /// <summary>
+        ///  Stops a sound from `cw_play_sound` or `cw_play_sound_at` by its id, fading out over `fade_secs`; looping
+        ///  sounds play until stopped. A `CW_SOUND_ENDED` event follows.
+        ///
+        ///  # Safety
+        ///  `sys` from `cw_new`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_stop_sound", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_stop_sound(CwSystem* sys, int id, double fade_secs);
+
+        /// <summary>
+        ///  Copies every name in the KDL project at `path` (UTF-8, `path_len` bytes) into `buf` as `kind\tscope\tname`
+        ///  lines, for editor pickers, and returns the full length in bytes; -1 if the file does not parse (the error
+        ///  goes to `buf` instead). Sound files are not opened. Needs no system.
+        ///
+        ///  # Safety
+        ///  `path` points to `path_len` bytes; `buf` holds `cap` bytes.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "cw_project_names", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int cw_project_names(byte* path, int path_len, byte* buf, int cap);
 
         /// <summary>
         ///  Plays a project sound at (x, y, z), panned and faded for the listener (`cw_set_listener`). Returns an id for
