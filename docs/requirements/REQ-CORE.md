@@ -57,6 +57,8 @@
 ### Description
 
 - Buses with volume and sends, and these effects: sidechain compressor (ducking), low-pass filter, reverb, limiter, spectrum readout (ADR-0003).
+- Added 2026-12-20: high-pass, shelf and peak filters (EQ), delay, distortion, bitcrush, chorus and flanger; project parameters can move their values.
+- Added 2026-12-20: sound effects with several files picked by order (random without repeats, shuffle, sequence) and gain and pitch drawn per play.
 - Sound effects play through cuewerk too, so ducking works with any output.
 
 ### Acceptance criteria
@@ -170,7 +172,7 @@
 ### Acceptance criteria
 
 - [x] On Windows, `cuewerk latency --exclusive` reports a lower output latency than shared mode, and the clock stays within 1 ms (6.0 ms against 32 ms, ADR-0015).
-- [ ] When exclusive mode cannot be opened, device output falls back to shared mode. (Checked off Windows only; a refusal on Windows is not tried yet.)
+- [ ] When exclusive mode cannot be opened, device output falls back to shared mode. (Checked off Windows only. On Windows, the refusal tried, another application holding the device exclusively, keeps shared mode out as well; the error now says so. A device with exclusive mode disabled is not tried.)
 
 ### Dependencies
 

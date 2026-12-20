@@ -6,7 +6,7 @@
 |------|-------|
 | ID | REQ-AMB-001 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -14,7 +14,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: an offline render shows no gap and no overlap at the loop point.
+- [x] `cargo test`: an offline render shows no gap and no overlap at the loop point.
 
 ### Dependencies
 
@@ -26,7 +26,7 @@
 |------|-------|
 | ID | REQ-AMB-002 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -35,8 +35,8 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: intervals and volumes stay within the given ranges.
-- [ ] `cargo test`: the same seed renders the same output.
+- [x] `cargo test`: intervals and volumes stay within the given ranges.
+- [x] `cargo test`: the same seed renders the same output.
 
 ### Dependencies
 
@@ -48,7 +48,7 @@
 |------|-------|
 | ID | REQ-AMB-003 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -56,7 +56,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: a state change crossfades over the given length.
+- [x] `cargo test`: a state change crossfades over the given length.
 
 ### Dependencies
 
@@ -68,15 +68,15 @@
 |------|-------|
 | ID | REQ-AMB-004 |
 | Priority | Should |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
-- Randomized one-shots can be snapped to the beats or bars of a given cue.
+- Randomized one-shots can be snapped to the beats or bars of a given cue: a `scatter` with `at=` inside that cue.
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: a snapped one-shot starts exactly on the beat's sample.
+- [x] `cargo test`: a snapped one-shot starts exactly on the beat's sample.
 
 ### Dependencies
 

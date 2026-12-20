@@ -9,7 +9,9 @@ cuewerk owns the mix and the clock. It plays music and sound effects with sample
 - **No build step in development**: the runtime reads KDL and WAV/FLAC directly and reloads them while the game runs.
 - **Living ambience**: looping beds, randomized one-shots and state- or parameter-driven crossfades, optionally on the music's beat.
 
-Status: v0.3, the Rust core with buses and effects, offline rendering, a Godot extension and a Unity package. Direct device output and mobile come next. See [docs/requirements/overview.md](docs/requirements/overview.md) and [docs/implementation/roadmap.md](docs/implementation/roadmap.md).
+Status: v0.5. The Rust core with buses and effects, offline rendering, device output (WASAPI exclusive mode on Windows), hot reload, name checks, ambience, release packs, a Godot extension and a Unity package. See [docs/requirements/overview.md](docs/requirements/overview.md) and [docs/implementation/roadmap.md](docs/implementation/roadmap.md).
+
+**Documentation: [the cuewerk reference](docs/reference/README.md)** covers the data format, the Godot and Unity APIs, the command line and shipping.
 
 ## Try it
 
@@ -39,6 +41,8 @@ cargo run --release -- latency --buffer 128
 # play reloads the project when the KDL or a sound file is saved, keeping the cue where it is.
 # Release file: the KDL and its sounds in one .cwp, Vorbis by default (--codec flac), optionally encrypted.
 cargo run --release -- pack battle.kdl -o music.cwp --encrypt light
+# Every name resolved and every file opened; also writes name constants for game code.
+cargo run --release -- check battle.kdl --gdscript names.gd --csharp Names.cs
 cargo test
 ```
 
@@ -83,7 +87,7 @@ cw.OnBeat += (player, beat, time) => Debug.Log(beat);
 cw.SetState(id, "calm");
 ```
 
-The full format is described at the top of [src/data.rs](src/data.rs), and the operations file at the top of [src/offline.rs](src/offline.rs).
+The full format, every API and the operations file are in [the reference](docs/reference/README.md).
 
 Platforms: macOS, Windows, Linux; Android and iOS through Unity.
 

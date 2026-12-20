@@ -50,15 +50,15 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-MUSIC-005 | Stingers | Must | Done |
 | REQ-MUSIC-006 | Direct calls from code | Must | Draft |
 | REQ-MUSIC-007 | Transition segments | Could | Draft |
-| REQ-AMB-001 | Looping beds | Must | Draft |
-| REQ-AMB-002 | Randomized one-shots | Must | Draft |
-| REQ-AMB-003 | State and parameter crossfades | Must | Draft |
-| REQ-AMB-004 | Beat-aligned one-shots | Should | Draft |
+| REQ-AMB-001 | Looping beds | Must | Done |
+| REQ-AMB-002 | Randomized one-shots | Must | Done |
+| REQ-AMB-003 | State and parameter crossfades | Must | Done |
+| REQ-AMB-004 | Beat-aligned one-shots | Should | Done |
 | REQ-AMB-005 | Panning and distance attenuation | Should | Done |
 | REQ-DATA-001 | KDL format | Must | Done |
 | REQ-DATA-002 | Direct loading without a build | Must | Done |
 | REQ-DATA-003 | Hot reload | Must | Done |
-| REQ-DATA-004 | Name checks | Must | Draft |
+| REQ-DATA-004 | Name checks | Must | Done |
 | REQ-DATA-005 | Shipping build | Should | Done |
 | REQ-DATA-006 | Format-preserving saves | Should | Draft |
 | REQ-BIND-001 | Godot GDExtension | Must | Done |
@@ -68,5 +68,5 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-BIND-005 | Same output in Godot and Unity | Should | Done |
 | REQ-TOOL-001 | Offline render command | Must | Done |
 | REQ-TOOL-002 | Device play command | Must | Done |
-| REQ-TOOL-003 | Check command | Must | Draft |
+| REQ-TOOL-003 | Check command | Must | Done |
 | REQ-TOOL-004 | Editor GUI | Should | Draft |

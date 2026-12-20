@@ -72,7 +72,7 @@
 |------|-------|
 | ID | REQ-DATA-004 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -82,8 +82,8 @@
 
 ### Acceptance criteria
 
-- [ ] `cuewerk check` fails on a cue that names a missing part or file.
-- [ ] The generated GDScript and C# constants compile in their engines.
+- [x] `cuewerk check` fails on a cue that names a missing part or file.
+- [x] The generated GDScript and C# constants compile in their engines (checked by hand in Godot 4.8 and Unity 6000.7, with non-ASCII and clashing names).
 
 ### Dependencies
 

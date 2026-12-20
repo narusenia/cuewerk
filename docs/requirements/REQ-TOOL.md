@@ -49,7 +49,7 @@
 |------|-------|
 | ID | REQ-TOOL-003 |
 | Priority | Must |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -57,7 +57,7 @@
 
 ### Acceptance criteria
 
-- [ ] `cuewerk check` exits non-zero on broken references and zero on clean data.
+- [x] `cuewerk check` exits non-zero on broken references and zero on clean data.
 
 ### Dependencies
 
