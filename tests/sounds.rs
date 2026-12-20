@@ -128,3 +128,25 @@ fn playing_sounds_go_on_across_a_project_switch_by_name() {
     eng.render(&mut out);
     assert!((out[100] - 0.25).abs() < 1e-4, "{}", out[100]);
 }
+
+#[test]
+fn sounds_that_cannot_play_on_still_report_their_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut eng, mut ctl) = looping(dir.path(), "");
+    let mut out = vec![0.0; 10 * 2];
+    // Beyond the 64 voices, a play is dropped at once.
+    let ids: Vec<_> = (0..65).map(|_| ctl.play_sound("hum").unwrap()).collect();
+    eng.render(&mut out);
+    assert_eq!(ctl.poll().into_iter().map(|e| e.kind).collect::<Vec<_>>(), vec![engine::EventKind::SoundEnded(ids[64])]);
+    // A project without "hum" ends every playing hum.
+    std::fs::write(dir.path().join("q.kdl"), "cuewerk 1\nsound \"tick\" \"a.wav\"\n").unwrap();
+    let pr = engine::load_project(&Library::new(RATE), &dir.path().join("q.kdl")).unwrap();
+    ctl.reload(&pr).unwrap();
+    eng.render(&mut out);
+    assert_eq!(ctl.poll().len(), 64);
+    // An empty file cannot loop.
+    offline::write_wav(&dir.path().join("e.wav"), RATE, &[]).unwrap();
+    std::fs::write(dir.path().join("e.kdl"), "cuewerk 1\nsound \"e\" \"e.wav\" loop=#true\n").unwrap();
+    let e = engine::load_project(&Library::new(RATE), &dir.path().join("e.kdl")).err().unwrap();
+    assert!(e.to_string().contains("empty"), "{e}");
+}

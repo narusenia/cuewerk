@@ -177,6 +177,9 @@ pub fn load_project(lib: &Library, path: &Path) -> Result<Arc<LoadedProject>, Lo
             if s.pitch != (0.0, 0.0) && matches!(clip, Clip::Stream(_)) {
                 return Err(err(format!("{}: too long to pitch (it must load into memory)", f.display())));
             }
+            if s.looped && clip.frames() == 0 {
+                return Err(err(format!("{}: empty", f.display())));
+            }
             clips.push(clip);
         }
         sounds.push((clips, db_to_lin(s.gain_db)));
@@ -707,13 +710,17 @@ impl Engine {
                 // survive a reload); `carry` maps old sound indexes to new ones.
                 std::mem::swap(&mut m.voices, &mut self.mixer.voices);
                 let carry = std::mem::take(&mut m.carry);
+                let (ev, frame) = (&mut self.events, self.frame);
                 m.voices.retain_mut(|v| match carry.get(v.sound).copied().flatten() {
                     Some(s) => {
                         v.sound = s;
                         v.clip = v.clip.min(m.project.sounds[s].0.len() - 1);
                         true
                     }
-                    None => false,
+                    None => {
+                        let _ = ev.push(Event { player: 0, frame, song: 0, kind: EventKind::SoundEnded(v.id) });
+                        false
+                    }
                 });
                 m.carry = carry;
                 m.listener = self.mixer.listener;
@@ -723,7 +730,10 @@ impl Engine {
             }
             Command::Sound { sound, id, at } => {
                 let m = &mut self.mixer;
-                if sound < m.project.sounds.len() && m.voices.len() < VOICE_CAP {
+                if sound >= m.project.sounds.len() || m.voices.len() >= VOICE_CAP {
+                    // Dropped: still tell the game, so whatever waits for its end goes on.
+                    let _ = self.events.push(Event { player: 0, frame: self.frame, song: 0, kind: EventKind::SoundEnded(id) });
+                } else {
                     let def = &m.project.def.sounds[sound];
                     let p = &mut m.picks[sound];
                     let clip = p.next(def.order);
