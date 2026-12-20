@@ -50,7 +50,7 @@ Decisions and their reasons are recorded in `docs/adr/`.
 | REQ-MUSIC-005 | Stingers | Must | Done |
 | REQ-MUSIC-006 | Direct calls from code | Must | Draft |
 | REQ-MUSIC-007 | Transition segments | Could | Draft |
-| REQ-MUSIC-008 | Cue templates and roles | Should | Draft |
+| REQ-MUSIC-008 | Cue templates and roles | Should | Done |
 | REQ-AMB-001 | Looping beds | Must | Done |
 | REQ-AMB-002 | Randomized one-shots | Must | Done |
 | REQ-AMB-003 | State and parameter crossfades | Must | Done |

@@ -150,7 +150,7 @@
 |------|-------|
 | ID | REQ-MUSIC-008 |
 | Priority | Should |
-| Status | Draft |
+| Status | Done |
 
 ### Description
 
@@ -164,10 +164,10 @@
 
 ### Acceptance criteria
 
-- [ ] `cargo test`: two cues with different parts use one template; a state and a parameter from it act on each cue's parts by role, and a cue's own state of the same name replaces the template's.
-- [ ] `cargo test`: a template that uses another resolves the nearer definition first; a cycle, a missing section role and a doubled section role are load errors naming the template or cue.
-- [ ] `cargo test`: `set_part` and `go` with `@role` act on the matching parts and section.
-- [ ] `cuewerk check` emits constants for states and parameters that come from templates, under each cue.
+- [x] `cargo test`: two cues with different parts use one template; a state and a parameter from it act on each cue's parts by role, and a cue's own state of the same name replaces the template's.
+- [x] `cargo test`: a template that uses another resolves the nearer definition first; a cycle, a missing section role and a doubled section role are load errors naming the template or cue.
+- [x] `cargo test`: `set_part` and `go` with `@role` act on the matching parts and section.
+- [x] `cuewerk check` emits constants for states and parameters that come from templates, under each cue.
 
 ### Dependencies
 

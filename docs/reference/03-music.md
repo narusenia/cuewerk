@@ -124,15 +124,53 @@ scatter "shaker" at="beat" {
 
 With `at=`, each one-shot waits for the next beat (or bar, or other timing) after its drawn time, so it lands in time with the music. The scatter is also a part: name it in a state's `parts=` to turn it on and off. All children are described in [Ambience](05-ambience.md#scatter).
 
+## Templates and roles
+
+Songs of one kind, such as every battle theme, are often driven the same way while each has its own sections and parts. A `template` holds what they share, and roles let shared definitions reach parts and sections whatever they are called in each song.
+
+```kdl
+template "battle" bus="Music" meter=4 {
+    state "calm" parts="@pad" fade=2
+    state "boss" section="@climax" at="bar"
+    param "danger" default=0 { volume "@rhythm" 0 -12 1 0 }
+    stinger "win" "common/win.wav"
+}
+template "boss" use="battle" {
+    state "rage" parts="@rhythm,@lead"
+}
+
+cue "battle1" bpm=128 use="battle" {
+    section "loop" next="loop" {
+        part "drums" "b1/drums.wav" role="rhythm"
+        part "perc" "b1/perc.wav" role="rhythm,loud"
+        part "pad" "b1/pad.wav" role="pad"
+    }
+    section "top" role="climax" next="loop" { part "all" "b1/top.wav" role="rhythm" }
+    state "calm" parts="@pad" fade=4   // this song only: a longer fade
+}
+```
+
+| Item | Meaning |
+|---|---|
+| `template "name"` | States, params and stingers, and the cue properties `bus=` and `meter=`. Nothing else: sections, parts and scatters belong to each song. |
+| `use="name"` | On a cue: takes a template's definitions. On a template: builds on another template. One each; a cycle is an error. |
+| `role="a,b"` | On a `part`: its roles, comma-separated. On a `section`: its one role; two sections of a cue cannot share a role. |
+| `@role` | Wherever a part or section is named (`parts=`, `section=`, `volume`, `next=`): every part with that role, or the section with that role. |
+
+- The nearer definition wins: the cue's own over its template's, a template's over the one it uses. Other names add up.
+- A part role may be missing from a song: definitions naming it change nothing there. A section role must be there: a song that uses `@climax` without a `climax` section fails to load, and the error names the cue.
+- Names starting with `@` are roles; parts and sections cannot be named that way.
+- `bpm=` stays on each cue.
+
 ## Direct calls
 
 For what the data cannot know, the game can drive a player directly. Each binding has these calls (Godot names shown; Unity uses the same names in PascalCase):
 
 | Call | Does |
 |---|---|
-| `go(player, section, timing, fade_beats)` | Moves to a section. An empty timing uses the playing section's `exit=`. |
+| `go(player, section, timing, fade_beats)` | Moves to a section (or `@role`). An empty timing uses the playing section's `exit=`. |
 | `go_after(player, section, earliest_bar, timing)` | Moves at the first allowed boundary at or after a bar, for example "the outro, but not before bar 16". The chosen bar arrives as a `scheduled` event. |
-| `set_part(player, part, on, fade_beats, timing)` | Fades one part in or out. Empty timing means `now`. |
+| `set_part(player, part, on, fade_beats, timing)` | Fades one part in or out; `@role` fades every part with that role (none is fine). Empty timing means `now`. |
 | `stinger(player, stinger, timing)` | Plays a stinger. Empty timing means `now`. |
 | `duck(player, db, hold_beats, release_beats, timing)` | Drops the cue by `db` at the timing, holds, then recovers over the release. |
 | `at_bar(player, bar, token)` | Sends a `due` event with `token` when the head of the bar is heard (at once if it has passed). |

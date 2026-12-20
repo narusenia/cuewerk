@@ -18,7 +18,7 @@
 - 2026-12-20: the first Unity game targets PC, so mobile (REQ-BIND-004) moved to Later; Android was already measured on a Pixel 6 (ADR-0013).
 - v0.5 (2026-12-20): done in cuewerk: hot reload (`cuewerk play`, Godot, Unity; scheduled changes carry over, unchanged files are reused), `cuewerk check` with GDScript and C# constants, and ambience (`ambience` node with beds, scatters and states; beat-snapped scatters in cues, ADR-0011). Left: playing a game's field ambience through cuewerk, in the game repository.
 - 2026-12-20, beyond the plan: more bus effects (high-pass, shelf and peak EQ, delay, distortion, bitcrush, chorus, flanger) movable by parameters, sound variations (several files by order, drawn gain and pitch), moving positioned sounds, and the user reference in [docs/reference](../reference/README.md).
-- REQ-MUSIC-008 (cue templates and roles, ADR-0019) was agreed on 2026-12-20 and is not yet placed in a stage.
+- 2026-12-20, beyond the plan: REQ-MUSIC-008 (cue templates and roles, ADR-0019) is done.
 - Release numbers count API changes and are not the stages above: release 0.6.0 (2026-12-20) carries the scene objects below, while stage v0.6 is still open.
 - 2026-12-20, beyond the plan: scene objects (ADR-0018): cue, speaker, listener and zone nodes and components, player objects that wait for bars, an engine instance made on first use, looping sounds with `stop_sound`, and editor name pickers.
 - 2026-12-20: REQ-DATA-005 (release packs, ADR-0016) and Unity package releases (ADR-0017) are done ahead of plan.

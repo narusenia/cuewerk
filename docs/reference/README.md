@@ -8,7 +8,7 @@ New to cuewerk? Read [Concepts](01-concepts.md) first, then the chapter for your
 |---|---|
 | [1. Concepts](01-concepts.md) | Projects, cues, sections, parts, states, parameters, buses, and the units cuewerk counts in |
 | [2. Project files](02-project-file.md) | The KDL file: its header, paths, project parameters, and how errors are reported |
-| [3. Music](03-music.md) | `cue`: sections, parts, markers, states, parameters, stingers, beat-snapped one-shots, timings, curves |
+| [3. Music](03-music.md) | `cue`: sections, parts, markers, states, parameters, stingers, beat-snapped one-shots, timings, curves, templates and roles |
 | [4. Sound effects](04-sounds.md) | `sound`: variations with random gain and pitch, positioned sounds and the listener |
 | [5. Ambience](05-ambience.md) | `ambience`: looping beds, random one-shots, states and parameters |
 | [6. Buses and effects](06-buses-and-effects.md) | `bus`: routing, and every effect with its properties and the values parameters can move |
