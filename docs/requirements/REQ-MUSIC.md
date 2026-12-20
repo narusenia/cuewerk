@@ -143,3 +143,32 @@
 
 - REQ-MUSIC-001
 
+
+## REQ-MUSIC-008: Cue templates and roles
+
+| Item | Value |
+|------|-------|
+| ID | REQ-MUSIC-008 |
+| Priority | Should |
+| Status | Draft |
+
+### Description
+
+- Songs of one kind (every battle theme, say) share their states, parameters and stingers, while each song keeps its own sections and parts (ADR-0019).
+- A top-level `template` holds states, parameters, stingers, `bus=` and `meter=`. A cue takes one with `use=`; `bpm=` stays per cue. A template may `use=` one other template; the nearer definition wins, and a cycle is a load error.
+- A definition in the cue with the same name as one from its template replaces it; other names are added to that cue only.
+- Parts and sections take `role=`; a part may have several roles, comma-separated. Templates and cues name them as `@role`.
+- A part role may match no part in a song (nothing changes there). A section role must match exactly one section in each song that uses it; none or several is a load error.
+- Game code can name roles too: `set_part(player, "@rhythm", ...)` affects every part with that role, `go(player, "@climax")` moves to that section. Names starting with `@` are roles.
+- Name constants (`cuewerk check`), editor name pickers and hot reload include names that come from templates; saving a template reloads every cue that uses it.
+
+### Acceptance criteria
+
+- [ ] `cargo test`: two cues with different parts use one template; a state and a parameter from it act on each cue's parts by role, and a cue's own state of the same name replaces the template's.
+- [ ] `cargo test`: a template that uses another resolves the nearer definition first; a cycle, a missing section role and a doubled section role are load errors naming the template or cue.
+- [ ] `cargo test`: `set_part` and `go` with `@role` act on the matching parts and section.
+- [ ] `cuewerk check` emits constants for states and parameters that come from templates, under each cue.
+
+### Dependencies
+
+- REQ-MUSIC-001, REQ-MUSIC-003, REQ-MUSIC-004, REQ-MUSIC-005, REQ-MUSIC-006, REQ-DATA-004
