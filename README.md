@@ -8,6 +8,7 @@ cuewerk owns the mix and the clock. It plays music and sound effects with sample
 - **Same data, every engine**: one KDL description drives Godot (GDExtension) and Unity (C#), through cuewerk's own buses and effects.
 - **No build step in development**: the runtime reads KDL and WAV/FLAC directly and reloads them while the game runs.
 - **Living ambience**: looping beds, randomized one-shots and state- or parameter-driven crossfades, optionally on the music's beat.
+- **Scene objects**: cue, speaker, listener and zone nodes for Godot and components for Unity, with name pickers in the editor.
 
 Status: v0.5. The Rust core with buses and effects, offline rendering, device output (WASAPI exclusive mode on Windows), hot reload, name checks, ambience, release packs, a Godot extension and a Unity package. See [docs/requirements/overview.md](docs/requirements/overview.md) and [docs/implementation/roadmap.md](docs/implementation/roadmap.md).
 
@@ -64,6 +65,8 @@ cw.beat.connect(func(_player, beat, _time): print(beat))
 cw.set_state(id, "calm")
 ```
 
+Or skip the code: set the project setting `cuewerk/project` and add `CuewerkCue`, `CuewerkSpeaker3D` and `CuewerkListener3D` nodes ([scene objects](docs/reference/12-scene-objects.md)).
+
 `mise run godot-test` runs a headless check of the binding in [godot/demo](godot/demo).
 
 ### Unity
@@ -73,6 +76,8 @@ Add a release to `Packages/manifest.json`; it carries the native libraries for e
 ```json
 "com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.5.0"
 ```
+
+Or skip the code: put `CuewerkCue`, `CuewerkSpeaker` and `CuewerkListener` components in the scene and name the project in a `CuewerkAudio`'s `projectFile` ([scene objects](docs/reference/12-scene-objects.md)).
 
 To work on the package itself, build the macOS library with `mise run unity-plugin` and use `"file:/path/to/cuewerk/unity"`.
 In a release build, load a `.cwp` from `cuewerk pack` instead of the KDL (`SetPackKey` first if it was packed with a key).

@@ -17,5 +17,6 @@ New to cuewerk? Read [Concepts](01-concepts.md) first, then the chapter for your
 | [9. Unity](09-unity.md) | The `CuewerkAudio` component: fields, methods, events |
 | [10. Command line](10-cli.md) | `cuewerk render`, `play`, `latency`, `check`, `pack`, and the operations file |
 | [11. Shipping](11-shipping.md) | `.cwp` packs, encryption keys, installing the Unity package, hot reload in development |
+| [12. Scene objects](12-scene-objects.md) | Cue, speaker, listener and zone nodes and components, player objects, name pickers |
 
 Known gaps are listed in [limitations](../implementation/limitations.md); the reasons behind the design are in the [ADRs](../adr/).

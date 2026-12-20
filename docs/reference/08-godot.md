@@ -1,12 +1,12 @@
 # 8. Godot
 
-The Godot binding is a GDExtension with one node, `Cuewerk`. It is tested with Godot 4.8.
+The Godot binding is a GDExtension with the `Cuewerk` node, and the scene nodes of [Scene objects](12-scene-objects.md). It is tested with Godot 4.8.
 
 ## Setup
 
 1. Build the extension: `cargo build -p cuewerk-godot --release`.
 2. Copy [godot/demo/cuewerk.gdextension](../../godot/demo/cuewerk.gdextension) into your project and point its paths at the built library.
-3. Add a `Cuewerk` node (from code or the scene tree), wait one frame for it to be ready, and load a project.
+3. Add a `Cuewerk` node (from code or the scene tree), wait one frame for it to be ready, and load a project. Or set the project setting `cuewerk/project` and use `Cuewerk.instance()` or the [scene nodes](12-scene-objects.md), which make the node when needed.
 
 ```gdscript
 @onready var cw: Cuewerk = $Cuewerk
@@ -33,6 +33,7 @@ Read when the node becomes ready; change them before adding it to the tree.
 
 | Property | Default | Meaning |
 |---|---|---|
+| `project_file` | "" | A project to load when ready; empty uses the project setting `cuewerk/project`. |
 | `output` | `"Master"` | The Godot bus the mix goes to, when playing through Godot. |
 | `device` | false | Play straight to the OS default output device instead of through Godot's mixer: lower latency and a steadier clock. |
 | `device_buffer` | 0 | Frames per device callback with `device`; 0 keeps the OS default. 128 or 256 is a good start. |
@@ -49,12 +50,14 @@ Methods that take a player use the id from `play`. Methods returning `bool` retu
 |---|---|---|
 | `load_project(path)` | String | Loads a KDL or `.cwp` and switches buses and sounds to it. Returns "" or the error. cuewerk reads plain files: `res://` paths work in the editor, but files packed into an exported `.pck` cannot be read, so ship them next to the game. |
 | `set_pack_key(key: PackedByteArray)` | bool | The key for packs encrypted with a key: 32 bytes, or empty to clear. Call before `load_project`. |
+| `Cuewerk.instance()` | Cuewerk | Static. The node in use, made and added to the scene root if there is none. |
 
 ### Players
 
 | Method | Returns | Does |
 |---|---|---|
 | `play(cue)` | int | Starts a cue or ambience. Returns the player id, or -1. |
+| `play_cue(cue)` | CuewerkPlayer | Starts a cue or ambience and returns a [player object](12-scene-objects.md#player-objects), or null. |
 | `stop(player)` | bool | Stops at once. |
 | `set_state(player, state)` | bool | Switches to a [state](03-music.md#states). |
 | `set_param(player, param, value)` | bool | Sets a cue or ambience [parameter](03-music.md#parameters). |
@@ -72,8 +75,9 @@ Timings are the strings `"now"`, `"beat"`, `"bar"`, `"end"` or `"every 4"` ([tim
 
 | Method | Returns | Does |
 |---|---|---|
-| `play_sound(sound)` | bool | Plays a [sound](04-sounds.md). |
-| `play_sound_at(sound, position: Vector3)` | int | Plays a sound at a position. Returns an id for `move_sound`, or -1. |
+| `play_sound(sound)` | int | Plays a [sound](04-sounds.md). Returns an id for `stop_sound`, or -1. |
+| `stop_sound(id, fade_secs = 0.05)` | bool | Stops a playing sound, fading out. |
+| `play_sound_at(sound, position: Vector3)` | int | Plays a sound at a position. Returns an id for `move_sound` and `stop_sound`, or -1. |
 | `move_sound(id, position: Vector3)` | bool | Moves a playing positioned sound. |
 | `set_listener(position: Vector3, right: Vector3)` | | Where the listener is and which way is its right. |
 | `set_project_param(param, value)` | bool | Sets a [project parameter](02-project-file.md#project-parameters). |
@@ -103,6 +107,7 @@ See [Clock and events](07-clock-and-events.md).
 | `due` | player: int, token: int, time: float |
 | `ended` | player: int |
 | `reloaded` | error: String ("" when it worked) |
+| `sound_ended` | id: int |
 
 ## Testing
 

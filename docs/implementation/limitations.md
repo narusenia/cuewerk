@@ -82,3 +82,9 @@ Gaps accepted from the start. Each entry names where it would be fixed.
 
 - Changes are found by file modification times, looked at every 0.25 s; a save that keeps the same time and size is missed.
 - Unchanged files are reused by path, modification time and size, so a file replaced by one with the same time and size is not read again either.
+
+## Scene objects (REQ-BIND-001, REQ-BIND-003)
+
+- Speakers and listeners are 3D only; a 2D game uses the engine calls with `z = 0`.
+- A zone is a sphere around the listener's position; other shapes and occlusion are game code.
+- Name pickers read the project's KDL, not a `.cwp`, and in Unity only the project of the first `CuewerkAudio` in the open scene.

@@ -19,8 +19,11 @@ The game plays it with `play_sound("click")`.
 | `far=` | none | For positioned plays: silent from this distance on, fading in a straight line from `near=`. Without it, distance does not fade the sound. |
 | `order=` | `"random"` | How a sound with several files picks one, below. |
 | `seed=` | random | Seed for the picks and draws; the same seed gives the same sequence. |
+| `loop=` | `#false` | `#true` repeats the sound until it is stopped. |
 
 Up to 64 sounds can play at once; a play beyond that is dropped.
+
+`play_sound` and `play_sound_at` return an id. `stop_sound(id, fade_secs)` stops that sound, fading out (0.05 s by default); a looping sound plays until then. When a sound ends or is stopped, the game gets `sound_ended(id)` (Unity: `OnSoundEnded`). A sound still playing when the project is reloaded or switched goes on if the new project has a sound of the same name.
 
 ## Variations: footsteps and the like
 
@@ -70,8 +73,10 @@ cw.move_sound(id, torch.global_position)                                 # while
 | Call | Does |
 |---|---|
 | `set_listener(position, right)` | Where the listener is and which way is its right (for a camera: its right vector). Playing positioned sounds follow at once. Call it every frame. |
-| `play_sound_at(sound, position)` | Plays the sound at a position. Returns an id for `move_sound`, or -1. |
+| `play_sound_at(sound, position)` | Plays the sound at a position. Returns an id for `move_sound` and `stop_sound`, or -1. |
 | `move_sound(id, position)` | Moves a playing sound. Nothing happens once it has ended. |
+
+A [`CuewerkSpeaker3D` and `CuewerkListener3D`](12-scene-objects.md) do these calls for you.
 
 Panning is constant-power: a sound straight ahead or behind plays at -3 dB on each side. There is no up and down, no front and back, and no Doppler or occlusion.
 

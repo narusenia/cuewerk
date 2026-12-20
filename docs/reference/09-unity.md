@@ -1,6 +1,6 @@
 # 9. Unity
 
-The Unity binding is a UPM package, `com.cuewerk.cuewerk`, with one component, `Cuewerk.CuewerkAudio`. It is tested with Unity 6000.7.
+The Unity binding is a UPM package, `com.cuewerk.cuewerk`, with the `Cuewerk.CuewerkAudio` component and the scene components of [Scene objects](12-scene-objects.md). It is tested with Unity 6000.7.
 
 ## Setup
 
@@ -11,7 +11,7 @@ The Unity binding is a UPM package, `com.cuewerk.cuewerk`, with one component, `
    ```
 
 2. Put a `CuewerkAudio` component on a GameObject with an `AudioSource`.
-3. Load a project by absolute path, then play.
+3. Load a project by absolute path, then play. Or set `projectFile` and use `CuewerkAudio.Instance` or the [scene components](12-scene-objects.md); with no `CuewerkAudio` in the scene, one is made when first used.
 
 ```csharp
 using Cuewerk;
@@ -40,6 +40,7 @@ Read in `Awake`; set them in the Inspector or before the GameObject becomes acti
 
 | Field | Default | Meaning |
 |---|---|---|
+| `projectFile` | "" | A project to load in `Awake`; a relative path is under StreamingAssets. |
 | `output` | `Auto` | `Engine`: through the AudioSource and Unity's mixer. `Device`: straight to the OS default output device. `Auto`: Device on Windows and Android, where Unity's own output was measured at about 85 ms with an uneven clock; Engine elsewhere. |
 | `bufferFrames` | 0 | Frames per device callback with device output; 0 picks 192 on Android and the OS default elsewhere. |
 | `exclusiveMode` | false | With device output on Windows, take the device alone (WASAPI exclusive mode): about 6 ms instead of about 31 ms, while other applications are silenced. Falls back to shared mode when refused. Best offered to players as a setting. |
@@ -55,12 +56,14 @@ Methods that take a player use the id from `Play`. Methods returning `bool` retu
 |---|---|
 | `bool LoadProject(string path)` | Loads a KDL or `.cwp` by absolute path and switches buses and sounds to it. |
 | `void SetPackKey(byte[] key)` | The key for packs encrypted with a key: 32 bytes, or null to clear. Call before `LoadProject`. |
+| `static CuewerkAudio Instance` | The component in use, made on a new GameObject if there is none. |
 
 ### Players
 
 | Method | Does |
 |---|---|
 | `int Play(string cue)` | Starts a cue or ambience. Returns the player id, or -1. |
+| `CuewerkPlayer PlayCue(string cue)` | Starts a cue or ambience and returns a [player object](12-scene-objects.md#player-objects), or null. |
 | `bool Stop(int player)` | Stops at once. |
 | `bool SetState(int player, string state)` | Switches to a [state](03-music.md#states). |
 | `bool SetParam(int player, string param, float value)` | Sets a cue or ambience [parameter](03-music.md#parameters). |
@@ -76,8 +79,9 @@ Methods that take a player use the id from `Play`. Methods returning `bool` retu
 
 | Method | Does |
 |---|---|
-| `bool PlaySound(string sound)` | Plays a [sound](04-sounds.md). |
-| `int PlaySoundAt(string sound, Vector3 position)` | Plays a sound at a position. Returns an id for `MoveSound`, or -1. |
+| `int PlaySound(string sound)` | Plays a [sound](04-sounds.md). Returns an id for `StopSound`, or -1. |
+| `bool StopSound(int id, double fadeSecs = 0.05)` | Stops a playing sound, fading out. |
+| `int PlaySoundAt(string sound, Vector3 position)` | Plays a sound at a position. Returns an id for `MoveSound` and `StopSound`, or -1. |
 | `bool MoveSound(int id, Vector3 position)` | Moves a playing positioned sound. |
 | `void SetListener(Vector3 position, Vector3 right)` | Where the listener is and which way is its right, e.g. `SetListener(cam.position, cam.right)`. |
 | `bool SetProjectParam(string param, float value)` | Sets a [project parameter](02-project-file.md#project-parameters). |
@@ -110,6 +114,7 @@ Raised on the main thread, in `Update`, when the event is heard.
 | `OnDue` | `Action<int, long, double>`: player, token, time |
 | `OnEnded` | `Action<int>`: player |
 | `OnReloaded` | `Action<string>`: null when it worked, else the error |
+| `OnSoundEnded` | `Action<int>`: sound id |
 
 ## Platforms
 
