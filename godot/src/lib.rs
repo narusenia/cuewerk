@@ -258,11 +258,20 @@ impl Cuewerk {
         if let Some(g) = Self::existing() {
             return g;
         }
+        let tree = godot::classes::Engine::singleton().get_main_loop().and_then(|l| l.try_cast::<godot::classes::SceneTree>().ok());
+        // A node placed in the scene but not ready yet (scene objects may ask first): use it, not a second engine.
+        if let Some(found) = tree.as_ref().and_then(|t| t.get_root()).and_then(|r| r.find_children_ex("*").type_("Cuewerk").owned(false).done().iter_shared().next())
+            && let Ok(mut cw) = found.try_cast::<Cuewerk>()
+        {
+            INSTANCE.with_borrow_mut(|i| *i = Some(cw.clone()));
+            cw.bind_mut().ensure();
+            return cw;
+        }
         let mut cw = Cuewerk::new_alloc();
         cw.set_name("Cuewerk");
         cw.bind_mut().ensure();
         INSTANCE.with_borrow_mut(|i| *i = Some(cw.clone()));
-        if let Some(tree) = godot::classes::Engine::singleton().get_main_loop().and_then(|l| l.try_cast::<godot::classes::SceneTree>().ok())
+        if let Some(tree) = tree
             && let Some(mut root) = tree.get_root()
         {
             root.call_deferred("add_child", &[cw.to_variant()]);

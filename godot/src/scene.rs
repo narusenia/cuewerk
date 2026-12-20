@@ -111,7 +111,8 @@ impl CuewerkPlayer {
             return;
         }
         this.emit_signal(name, args);
-        if let Some(mut n) = node {
+        // A handler of the signal above may have freed the node.
+        if let Some(mut n) = node.filter(|n| n.is_instance_valid()) {
             n.emit_signal(name, args);
         }
     }
@@ -298,10 +299,12 @@ impl CuewerkCue {
     }
     #[func]
     fn stop(&mut self) {
-        if let Some(p) = self.player.take()
-            && p.bind().is_playing()
-        {
-            p.bind().stop();
+        if let Some(mut p) = self.player.take() {
+            // Its `ended` (and anything else still queued) is no longer this node's.
+            p.bind_mut().node = None;
+            if p.bind().is_playing() {
+                p.bind().stop();
+            }
         }
     }
     /// The playing player, for every other call (`go`, `stinger`, `wait_bar`...); null when stopped.
@@ -346,8 +349,6 @@ impl INode3D for CuewerkSpeaker3D {
         if in_editor() {
             return;
         }
-        let me = self.to_gd();
-        Cuewerk::instance().connect("sound_ended", &Callable::from_object_method(&me, "on_sound_ended"));
         if self.autoplay {
             self.play();
         }
@@ -386,7 +387,12 @@ impl CuewerkSpeaker3D {
     #[func]
     fn play(&mut self) -> i64 {
         self.at = self.base().get_global_position();
-        let id = Cuewerk::instance().bind_mut().play_sound_at(self.sound.clone(), self.at);
+        let mut cw = Cuewerk::instance();
+        let ended = Callable::from_object_method(&self.to_gd(), "on_sound_ended");
+        if !cw.is_connected("sound_ended", &ended) {
+            cw.connect("sound_ended", &ended);
+        }
+        let id = cw.bind_mut().play_sound_at(self.sound.clone(), self.at);
         if id >= 0 {
             self.playing.push(id);
         }
@@ -454,6 +460,8 @@ pub struct CuewerkZone3D {
     inside: bool,
     value: f32,
     drawn: (f32, f32),
+    /// The player id the value and state were last sent to.
+    applied: u32,
     base: Base<Node3D>,
 }
 
@@ -477,6 +485,7 @@ impl INode3D for CuewerkZone3D {
             inside: false,
             value: -1.0,
             drawn: (5.0, 5.0),
+            applied: 0,
             base,
         }
     }
@@ -490,8 +499,16 @@ impl INode3D for CuewerkZone3D {
             return;
         }
         let Some(cue) = self.cue() else { return };
+        let Some(player) = cue.bind().get_player() else { return };
         let d = self.base().get_global_position().distance_to(Cuewerk::instance().bind().listener_position());
         let value = zone_value(d, self.radius, self.blend);
+        let id = player.bind().id;
+        if id != self.applied {
+            // A new (or restarted) cue: send the current value and state again.
+            self.applied = id;
+            self.value = -1.0;
+            self.inside = d > self.radius;
+        }
         if !self.param.is_empty() && (value - self.value).abs() > 1e-4 {
             self.value = value;
             cue.bind().set_param(self.param.clone(), value);

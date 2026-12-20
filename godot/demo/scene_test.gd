@@ -1,7 +1,8 @@
 extends SceneTree
 ## Headless check of the scene nodes: a CuewerkCue plays from the project setting through an automatic Cuewerk
 ## node, `await player.wait_bar()` resolves on its bar, a CuewerkZone3D switches a state when the listener is
-## inside it, and a looping CuewerkSpeaker3D fades with distance and reports when stopped. Prints PASS or FAIL.
+## inside it (and again after the cue restarts, with no stray `ended`), and a looping CuewerkSpeaker3D fades with
+## distance and reports when stopped. Prints PASS or FAIL.
 
 const KDL := """cuewerk 1
 bus "SFX" { spectrum }
@@ -24,6 +25,8 @@ var near := 0.0
 var far := 0.0
 var finished := false
 var picker := ""
+var ended := 0
+var again := ""
 
 
 func _initialize() -> void:
@@ -44,6 +47,7 @@ func _initialize() -> void:
 	cue.cue = "loop"
 	cue.beat.connect(func(_b: int, _time: float) -> void: beats += 1)
 	cue.scheduled.connect(func(s: String, _bar: int) -> void: scheduled = s)
+	cue.ended.connect(func() -> void: ended += 1)
 	root.add_child(cue)
 	var zone: Node3D = ClassDB.instantiate("CuewerkZone3D")
 	zone.enter_state = "to_b"
@@ -86,10 +90,15 @@ func _process(delta: float) -> bool:
 		far = _level()
 		speaker.stop()
 	elif step == 3 and t > 5.0:
-		var ok := cue.get_player() != null and beats >= 6 and scheduled == "b"
+		step = 4
+		again = scheduled
+		scheduled = ""
+		cue.play()  # a restart: the zone sends its state to the new player
+	elif step == 4 and t > 6.0:
+		var ok := cue.get_player() != null and beats >= 6 and again == "b" and scheduled == "b" and ended == 0
 		ok = ok and absf(waited - 4.0) < 0.15
 		ok = ok and near > 0.05 and far < 0.001 and finished and picker == "hum|to_b"
-		return _finish(ok, "beats %d, scheduled %s, waited until song time %.3f, speaker level %.3f near then %.4f far, finished %s, pickers %s" % [beats, scheduled, waited, near, far, finished, picker])
+		return _finish(ok, "beats %d, scheduled %s then %s after a restart, ended %d, waited until song time %.3f, speaker level %.3f near then %.4f far, finished %s, pickers %s" % [beats, again, scheduled, ended, waited, near, far, finished, picker])
 	return false
 
 

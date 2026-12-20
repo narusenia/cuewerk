@@ -24,13 +24,23 @@ namespace Cuewerk
 
         bool inside;
         float value = -1;
+        // The player the value and state were last sent to.
+        CuewerkPlayer applied;
 
         void Update()
         {
             var audio = CuewerkAudio.Existing;
-            if (target == null || target.Player == null || audio == null) return;
+            var player = target == null ? null : target.Player;
+            if (player == null || audio == null) return;
             float d = Vector3.Distance(transform.position, audio.ListenerPosition);
             float v = Value(d, radius, blend);
+            if (player != applied)
+            {
+                // A new (or restarted) cue: send the current value and state again.
+                applied = player;
+                value = -1;
+                inside = d > radius;
+            }
             if (!string.IsNullOrEmpty(param) && Mathf.Abs(v - value) > 1e-4f)
             {
                 value = v;

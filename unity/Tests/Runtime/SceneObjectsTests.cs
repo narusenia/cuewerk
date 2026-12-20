@@ -80,7 +80,13 @@ cue ""loop"" bpm=120 {
             speaker.Stop();
             yield return player.WaitForBar(2);
             double waited = player.SongTime;
-            yield return new WaitForSecondsRealtime(0.5f);
+            // A restart: the zone sends its state to the new player.
+            string first = scheduled;
+            scheduled = "";
+            cue.Play();
+            var restarted = cue.Player;
+            restarted.OnScheduled += (s, _) => scheduled = s;
+            yield return new WaitForSecondsRealtime(1.0f);
             Object.Destroy(speakerObject);
             Object.Destroy(cueObject);
             Object.Destroy(zone.gameObject);
@@ -88,6 +94,7 @@ cue ""loop"" bpm=120 {
 
             Debug.Log($"cuewerk scene: beats {beats}, scheduled {scheduled}, waited until {waited:F3}, speaker {near:F3} near then {far:F4} far, finished {finished}");
             Assert.Greater(beats, 4);
+            Assert.AreEqual("b", first);
             Assert.AreEqual("b", scheduled);
             Assert.AreEqual(4.0, waited, 0.2);
             Assert.Greater(near, 0.05f);
