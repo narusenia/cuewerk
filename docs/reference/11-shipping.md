@@ -75,7 +75,7 @@ Encryption raises the effort needed to rip the audio; it cannot prevent it, beca
 Each release is published as a git tag `upm/vX.Y.Z` holding the ready package, with native libraries for every platform and their import settings:
 
 ```json
-"com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.7.0"
+"com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.7.1"
 ```
 
 The same package is attached to the [GitHub release](https://github.com/narusenia/cuewerk/releases) as a `.tgz` for offline installs (Package Manager, "Install package from tarball"). To change version, edit the tag in `manifest.json`.

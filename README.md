@@ -74,7 +74,7 @@ Or skip the code: set the project setting `cuewerk/project` and add `CuewerkCue`
 Add a release to `Packages/manifest.json`; it carries the native libraries for every platform:
 
 ```json
-"com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.7.0"
+"com.cuewerk.cuewerk": "https://github.com/narusenia/cuewerk.git#upm/v0.7.1"
 ```
 
 Or skip the code: put `CuewerkCue`, `CuewerkSpeaker` and `CuewerkListener` components in the scene and name the project in a `CuewerkAudio`'s `projectFile` ([scene objects](docs/reference/12-scene-objects.md)).

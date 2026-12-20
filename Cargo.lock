@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "cuewerk"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "aes",
  "assert_no_alloc",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "cuewerk-ffi"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "csbindgen",
  "cuewerk",
@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "cuewerk-godot"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "cuewerk",
  "godot",
