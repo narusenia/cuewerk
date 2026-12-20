@@ -52,10 +52,6 @@ jobs:
         run: |
           cargo build --release --bin cuewerk
           mkdir -p cli && cp target/release/cuewerk.exe cli/
-      - if: startsWith(github.ref, 'refs/tags/v') && matrix.name == 'linux-android'
-        run: |
-          cargo build --release --bin cuewerk
-          mkdir -p cli && cp target/release/cuewerk cli/
       - if: matrix.name == 'linux-android'
         run: |
           sudo apt-get update && sudo apt-get install -y libasound2-dev
@@ -66,6 +62,11 @@ jobs:
           cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o out/Plugins/Android build --release -p cuewerk-ffi
           mkdir -p out/Plugins/Linux/x86_64
           cp target/release/libcuewerk_ffi.so out/Plugins/Linux/x86_64/
+      # After ALSA is installed above.
+      - if: startsWith(github.ref, 'refs/tags/v') && matrix.name == 'linux-android'
+        run: |
+          cargo build --release --bin cuewerk
+          mkdir -p cli && cp target/release/cuewerk cli/
       - if: matrix.name == 'windows'
         shell: bash
         run: |
